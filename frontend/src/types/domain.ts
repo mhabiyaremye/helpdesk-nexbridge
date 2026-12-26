@@ -1,27 +1,38 @@
 export type Role = 'employee' | 'technician'
 export type TicketStatus = 'open' | 'in_progress' | 'resolved'
 export type Priority = 'low' | 'medium' | 'high'
-export const categories = ['Hardware', 'Software', 'Network', 'Account Access', 'CCTV', 'Other'] as const
+export const categories = ['Hardware', 'Software', 'Network', 'Account Access', 'CCTV', 'Attendance / Access Control', 'Telephony', 'Other'] as const
 export type Category = typeof categories[number]
+export const deviceTypes = ['Windows laptop', 'MacBook', 'Desktop workstation', 'iPhone', 'Android phone', 'iPad / tablet', 'Printer / scanner', 'TV / monitor', 'CCTV camera / NVR', 'Fingerprint / attendance device', 'Network equipment', 'Software / account', 'Other'] as const
+export type DeviceType = typeof deviceTypes[number]
 
 export interface User { id: number; name: string; email: string; role: Role }
 export interface Attachment { id: string; name: string; url: string }
+export interface TicketComment { id: string; author: User; message: string; createdAt: string }
+export interface TicketEvent { id: string; author: User; message: string; createdAt: string; kind: 'created' | 'assigned' | 'status' | 'priority' | 'resolution' | 'comment' }
 export interface Ticket {
   id: number
   title: string
   description: string
   category: Category
+  deviceType: DeviceType
+  location: string
   status: TicketStatus
   priority: Priority
   reporter: User
+  assignedTo: User | null
   createdAt: string
   updatedAt: string
   resolution: string
   attachments: Attachment[]
+  comments: TicketComment[]
+  activity: TicketEvent[]
 }
-export interface NewTicket { title: string; description: string; category: Category; files: File[] }
-export interface TicketUpdate { status: TicketStatus; priority: Priority; resolution: string }
+export interface NewTicket { title: string; description: string; category: Category; deviceType: DeviceType; location: string; files: File[] }
+export interface TicketUpdate { status: TicketStatus; priority: Priority; assignedToId: number | null; resolution: string }
 
 export const statusLabels: Record<TicketStatus, string> = {
   open: 'Open', in_progress: 'In progress', resolved: 'Resolved',
 }
+
+export interface TicketNotification { id: string; recipientId: number; ticketId: number; title: string; message: string; createdAt: string; readAt: string | null }

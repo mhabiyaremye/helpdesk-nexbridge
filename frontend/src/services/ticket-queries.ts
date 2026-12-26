@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { createTicket, getTicket, listTickets, updateTicket } from './demo-tickets'
+import { addComment, createTicket, getTicket, listTickets, updateTicket } from './demo-tickets'
 import type { NewTicket, TicketUpdate, User } from '@/types/domain'
 
 export const ticketKeys = {
@@ -16,6 +16,14 @@ export function useCreateTicket(user: User) {
 export function useUpdateTicket(user: User, id: number) {
   const queryClient = useQueryClient()
   return useMutation({ mutationFn: (input: TicketUpdate) => updateTicket(user, id, input),
+    onSuccess: (ticket) => {
+      queryClient.setQueryData(ticketKeys.detail(user, id), ticket)
+      void queryClient.invalidateQueries({ queryKey: ticketKeys.all(user) })
+    } })
+}
+export function useAddComment(user: User, id: number) {
+  const queryClient = useQueryClient()
+  return useMutation({ mutationFn: (message: string) => addComment(user, id, message),
     onSuccess: (ticket) => {
       queryClient.setQueryData(ticketKeys.detail(user, id), ticket)
       void queryClient.invalidateQueries({ queryKey: ticketKeys.all(user) })

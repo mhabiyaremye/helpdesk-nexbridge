@@ -4,7 +4,7 @@ A full-stack IT support ticket management portfolio project built using React, T
 
 ## Project status
 
-Frontend demo milestone: branded authentication screens, employee and technician workspaces, ticket creation and management, filters and local screenshot previews. All data is fictional and in-memory. No live authentication, email, database or server uploads yet. The original Express server scaffold remains intact.
+Frontend demo milestone: branded authentication screens, employee and technician workspaces, employee-only ticket creation, technician-only queue management, device/category/location classification, assignments, status filters, resolution notes, shared updates, activity history, in-app notifications and local screenshot previews. All data is fictional and in-memory. No live authentication, email, database or server uploads yet. The original Express server scaffold remains intact.
 
 This is an independent demonstration, not an official Nexbridge production system. Do not enter real passwords, private employee records or confidential screenshots.
 

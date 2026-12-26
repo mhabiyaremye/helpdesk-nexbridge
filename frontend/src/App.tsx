@@ -5,6 +5,7 @@ import Dashboard from '@/pages/Dashboard'
 import Tickets from '@/pages/Tickets'
 import NewTicket from '@/pages/NewTicket'
 import TicketDetail from '@/pages/TicketDetail'
+import Notifications from '@/pages/Notifications'
 export default function App() {
   return <Routes>
     <Route path="/" element={<Navigate to="/login" replace/>}/>
@@ -17,6 +18,7 @@ export default function App() {
       <Route path="/tickets" element={<Tickets/>}/>
       <Route path="/tickets/new" element={<NewTicket/>}/>
       <Route path="/tickets/:id" element={<TicketDetail/>}/>
+      <Route path="/notifications" element={<Notifications/>}/>
     </Route>
     <Route path="*" element={<Navigate to="/login" replace/>}/>
   </Routes>

@@ -4,7 +4,7 @@
 
 A responsive branded application using the provided logo, React, TypeScript, Vite, Tailwind, React Router, Lucide, Context, TanStack Query, ESLint, Vitest and React Testing Library.
 
-The demo roles are deliberately labeled, in-memory and synthetic. They are not authenticated accounts. Login, registration and password-reset screens validate browser form inputs but do not send or store credentials. The technician demo can edit ticket status, priority and resolution; employees can create and view their own demo tickets. Search and status/priority filtering are implemented. Local attachments may be selected and previewed after demo submission.
+The demo roles are deliberately labeled, in-memory and synthetic. They are not authenticated accounts. Login, registration and password-reset screens validate browser form inputs but do not send or store credentials. Employees alone can create and view their own tickets; technicians manage the employee queue, assign work, set priority, change status and document resolutions. Both roles can exchange updates and view role-scoped in-app notifications. The queue supports status, priority, assignment, device and issue-category filters. Local screenshots can be selected and previewed; there is no server upload.
 
 ## Code reading guide
 
@@ -18,9 +18,18 @@ The demo roles are deliberately labeled, in-memory and synthetic. They are not a
 8. Read `frontend/src/test/workflows.test.tsx`: tests use visible roles and labels to simulate browser journeys.
 9. Read `frontend/src/index.css`: Tailwind utilities and custom brand styles, responsive CSS and focus states.
 
-## What we will build together next
+## Role workflow
 
-Replace the temporary adapter with a Fetch-based authenticated API; use PostgreSQL for users/tickets/attachments and password-reset tokens. Keep TanStack Query for server-derived data. Server must enforce employee ownership and technician roles. Never trust a client-supplied role. Use secure password hashing, expiring one-time recovery tokens, and private image retrieval; no real credentials or data are present in the current demo.
+1. Employee reports an issue, identifying affected device, category and optional location. The screenshot is optional.
+2. Technician receives a new-request notification, views the queue and assigns the ticket before starting work.
+3. Technician records progress and a resolution note, then changes status to Resolved. The employee receives an in-app notification, can read the resolution and post a follow-up.
+4. Open and In progress are grouped as Unresolved. Resolved is a separate filter. Role restrictions apply in navigation, route access and the mock service; real enforcement must occur on the backend.
+
+Read `frontend/src/services/demo-tickets.ts` for the mock permissions and workflow rules, `frontend/src/pages/Tickets.tsx` for URL-driven filters, `frontend/src/pages/TicketDetail.tsx` for management and shared conversation/history, and `frontend/src/services/notification-queries.ts` for user-scoped notification queries and read status.
+
+## What we will build next
+
+Replace the temporary adapter with a Fetch-based authenticated API; use PostgreSQL for users, tickets, attachments, comments, activity, notifications and password-reset tokens. Keep TanStack Query for server-derived data. Server must enforce employee ownership and technician roles. Never trust a client-supplied role. Use secure password hashing, expiring one-time recovery tokens, and private image retrieval; no real credentials or data are present in the current demo.
 
 ## Decisions
 
