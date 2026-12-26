@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, Outlet, Navigate, useNavigate } from 'react-router'
-import { LayoutDashboard, Ticket, PlusCircle, LogOut, Menu, X, LifeBuoy, ChevronRight, Bell } from 'lucide-react'
+import { LayoutDashboard, Ticket, PlusCircle, LogOut, Menu, X, LifeBuoy, ChevronRight, Bell, UsersRound, UserRound } from 'lucide-react'
 import { useAuth } from '@/context/auth'
 import DeveloperFooter from "@/components/DeveloperFooter"
 import NotificationLink from '@/components/NotificationLink'
@@ -19,6 +19,8 @@ export default function Workspace() {
     { to: '/tickets', label: technician ? 'All tickets' : 'My tickets', icon: Ticket },
     ...(!technician ? [{ to: '/tickets/new', label: 'New ticket', icon: PlusCircle }] : []),
     { to: '/notifications', label: 'Notifications', icon: Bell },
+    ...(technician ? [{ to: '/accounts', label: 'Employee accounts', icon: UsersRound }] : []),
+    { to: '/profile', label: 'My account', icon: UserRound },
   ]
   async function logout() {
     try { await signOut(); navigate('/login',{replace:true}) }

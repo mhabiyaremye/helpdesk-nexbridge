@@ -2,7 +2,7 @@
 
 A single-organization IT support ticket management application developed by **Habiyaremye Mustakim**. React, TypeScript, Tailwind, Express and PostgreSQL.
 
-Employees submit support requests, classify devices, attach screenshots and follow ticket progress. Technicians review the queue, assign and resolve tickets. Notifications and conversation history are persisted. Access is invitation-only; there is no demo role switch or open registration.
+Employees submit support requests, classify devices, attach screenshots and follow ticket progress. Technicians review the queue, assign and resolve tickets. Notifications and conversation history are persisted. Employees can request access; IT approval and private activation are required before sign-in. Technician accounts remain invitation-only. Authorized technicians manage employee access and IT-assisted password recovery. No demo role switch.
 
 ## Getting started
 
