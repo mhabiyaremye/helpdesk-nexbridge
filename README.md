@@ -1,19 +1,11 @@
 # HelpDesk Nexbridge
 
-A full-stack IT support ticket management portfolio project built using React, TypeScript, Tailwind, Node.js, Express and PostgreSQL (planned backend persistence).
+A single-organization IT support ticket management application developed by **Habiyaremye Mustakim**. React, TypeScript, Tailwind, Express and PostgreSQL.
 
-## Project status
+Employees submit support requests, classify devices, attach screenshots and follow ticket progress. Technicians review the queue, assign and resolve tickets. Notifications and conversation history are persisted. Access is invitation-only; there is no demo role switch or open registration.
 
-Frontend demo milestone: branded authentication screens, employee and technician workspaces, employee-only ticket creation, technician-only queue management, device/category/location classification, assignments, status filters, resolution notes, shared updates, activity history, in-app notifications and local screenshot previews. All data is fictional and in-memory. No live authentication, email, database or server uploads yet. The original Express server scaffold remains intact.
+## Getting started
 
-This is an independent demonstration, not an official Nexbridge production system. Do not enter real passwords, private employee records or confidential screenshots.
+See [controlled pilot runbook](docs/PILOT_RUNBOOK.md) for local setup, database configuration, account invitations, deployment and release checks. The [API contract](docs/API_CONTRACT.md) explains the actual backend routes. The [frontend milestone](docs/FRONTEND_MILESTONE.md) records the previous learning milestone.
 
-## Run the frontend
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
-Select a demo workspace. See [Frontend learning milestone](docs/FRONTEND_MILESTONE.md) and [planned API contract](docs/API_CONTRACT.md).
+Pilot software, not yet approved for broad production rollout. Obtain company approval before using real employee/customer information. Never commit credentials or upload confidential screenshots.

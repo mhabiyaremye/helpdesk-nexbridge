@@ -59,10 +59,10 @@ function TicketForm({ user }: { user: User }) {
         <hr /><h2>Issue details</h2>
         <label htmlFor="title">Issue title *</label><input id="title" required maxLength={120} placeholder="e.g. Unable to connect to VPN" value={title} onChange={e => setTitle(e.target.value)} />
         <label htmlFor="description">Description *</label><textarea id="description" required rows={6} maxLength={3000} placeholder="What happened? Include any error message and what you have already tried." value={description} onChange={e => setDescription(e.target.value)} />
-        <div className="flex justify-between gap-3 text-xs text-slate-500"><span>Do not include passwords or confidential information.</span><span>{description.length}/3000</span></div>
+        <div className="flex justify-between gap-3 text-xs text-slate-500"><span>Do not include passwords, customer records or confidential information.</span><span>{description.length}/3000</span></div>
       </div>
       <div className="form-section attachment-section">
-        <h2>Attachments</h2><p>Optional screenshots of the issue (demo only, no server upload).</p>
+        <h2>Attachments</h2><p>Optional screenshots of the issue. Only the IT team and you can view attachments.</p>
         <label className="upload-zone" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); addFiles(e.dataTransfer.files) }}><UploadCloud size={30} /><strong>Choose images or drag and drop</strong><small>PNG, JPEG, WebP · 5 MB each · up to 3</small><input type="file" multiple accept=".png,.jpg,.jpeg,.webp" aria-label="Choose screenshots" onChange={e => { addFiles(e.target.files); e.target.value = '' }} /></label>
         {files.map((f, i) => <FilePreview key={f.name + f.lastModified + i} file={f} onRemove={() => { setFiles(old => old.filter((_, index) => index !== i)); setError('') }} />)}
       </div>

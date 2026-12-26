@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { listNotifications, markAllNotificationsRead, markNotificationRead } from './demo-tickets'
+import { listNotifications, markAllNotificationsRead, markNotificationRead } from './api'
 import type { User } from '@/types/domain'
 
 const key = (user: User) => ['notifications', user.id, user.role] as const
 export function useNotifications(user: User) {
-  return useQuery({ queryKey: key(user), queryFn: () => listNotifications(user) })
+  return useQuery({ queryKey: key(user), queryFn: () => listNotifications(user), refetchInterval: 15000 })
 }
 export function useReadNotification(user: User) {
   const client = useQueryClient()

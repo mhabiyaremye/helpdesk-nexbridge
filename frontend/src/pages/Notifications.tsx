@@ -15,7 +15,7 @@ export default function Notifications() {
   const unread = all.filter(n => !n.readAt).length
   const items = onlyUnread ? all.filter(n => !n.readAt) : all
   return <>
-    <div className="page-intro"><div><p className="eyebrow">TICKET UPDATES</p><h1>Notifications</h1><p>{unread} unread · In-app demo notifications for your tickets.</p></div><button className="secondary-button" disabled={!unread || readAll.isPending} onClick={() => readAll.mutate()}><CheckCheck size={18} /> Mark all read</button></div>
+    <div className="page-intro"><div><p className="eyebrow">TICKET UPDATES</p><h1>Notifications</h1><p>{unread} unread · Ticket updates and alerts.</p></div><button className="secondary-button" disabled={!unread || readAll.isPending} onClick={() => readAll.mutate()}><CheckCheck size={18} /> Mark all read</button></div>
     <section className="panel">
       <div className="status-tabs"><button type="button" aria-pressed={!onlyUnread} className={!onlyUnread ? 'tab-selected' : ''} onClick={() => setOnlyUnread(false)}>All <span>{all.length}</span></button><button type="button" aria-pressed={onlyUnread} className={onlyUnread ? 'tab-selected' : ''} onClick={() => setOnlyUnread(true)}>Unread <span>{unread}</span></button></div>
       {query.isPending ? <p className="p-6" role="status">Loading notifications…</p> : query.isError ? <p role="alert" className="p-6">{query.error.message}</p> : items.length ? <ul className="notification-list">{items.map(n => <li className={'notification-item ' + (!n.readAt ? 'notification-unread' : '')} key={n.id}>

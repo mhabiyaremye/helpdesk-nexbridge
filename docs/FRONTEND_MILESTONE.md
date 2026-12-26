@@ -1,5 +1,7 @@
 # Frontend milestone · Learn by building
 
+Historical milestone: this describes the original demo, superseded by the authenticated pilot. See [pilot runbook](PILOT_RUNBOOK.md).
+
 ## What was implemented
 
 A responsive branded application using the provided logo, React, TypeScript, Vite, Tailwind, React Router, Lucide, Context, TanStack Query, ESLint, Vitest and React Testing Library.
