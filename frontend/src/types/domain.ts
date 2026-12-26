@@ -36,3 +36,9 @@ export const statusLabels: Record<TicketStatus, string> = {
 }
 
 export interface TicketNotification { id: string; recipientId: number; ticketId: number; title: string; message: string; createdAt: string; readAt: string | null }
+
+export type AccountStatus = 'pending' | 'approved' | 'rejected' | 'disabled'
+export type AccountAction = 'approve' | 'reject' | 'disable' | 'enable' | 'activation' | 'recovery' | 'reconsider'
+export type EmployeeAccount = { id: number; name: string; email: string; status: AccountStatus; activated: boolean; createdAt: string; updatedAt: string; recoveryRequestedAt: string | null }
+export type AccountActivity = { id: string; action: string; createdAt: string; actorName: string | null }
+export type AccountActionResult = { message: string; link?: { url: string; expiresAt: string } }

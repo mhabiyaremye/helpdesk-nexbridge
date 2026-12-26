@@ -15,7 +15,7 @@ npm run invite -- technician technician@example.test "Pilot Technician"
 npm run invite -- employee employee@example.test "Pilot Employee"
 ```
 
-Use actual approved addresses only when operating an authorized deployment. With SMTP, the invite is submitted to the configured mail server. Without SMTP, the operator receives a short-lived single-use activation link to share privately with the intended user. Never commit, post or send these links to a public channel. Users choose their own password, and the server decides their role. No default accounts or public registration.
+Use actual approved addresses only when operating an authorized deployment. With SMTP, the invite is submitted to the configured mail server. Without SMTP, the operator receives a short-lived single-use activation link to share privately with the intended user. Never commit, post or send these links to a public channel. Users choose their own password, and the server decides their role. No default accounts or public technician registration. Employees can request an account from the login page. In Employee accounts, a technician reviews each pending request, independently verifies employment and identity, approves it, then privately shares the generated 24-hour activation link. A password is chosen only at activation. Reject, reopen, deactivate and reactivate are available for employee accounts; all management actions are recorded.
 
 Operator controls:
 
@@ -25,7 +25,7 @@ npm run account -- enable employee@example.test
 npm run account -- recover employee@example.test
 ```
 
-Disabling/enabling revokes outstanding sessions and links. Recover returns a private, one-time 30-minute link; verify the intended person's identity first.
+Disabling/enabling revokes outstanding sessions and links. When an employee selects Forgot password, the request appears under Employee accounts → Recovery requests. Verify identity in person or by a trusted company channel before issuing and privately sharing a one-time 30-minute reset link. Do not place the link in a shared ticket or chat. Technician recovery uses the above operator CLI after identity verification; no technician can reset another technician through the employee management UI. Signed-in users can change their own password under My account, which revokes existing sessions.
 
 ## Release preparation
 
@@ -35,7 +35,7 @@ Use a dedicated database and same-origin HTTPS application. Server startup appli
 npm ci --prefix frontend --include=dev && npm run build --prefix frontend && npm ci --prefix backend --omit=dev
 ```
 
-Start command: `npm start --prefix backend`. Set NODE_ENV=production, APP_ORIGIN to the deployed HTTPS origin (without trailing slash), DATABASE_URL to the dedicated database connection, and SMTP configuration if an authorized reachable sender exists. Express serves both the frontend build and the API. Production cookies are Secure and HttpOnly. Configure authorization and SMTP before inviting real users. Ensure database backups and agreed retention before uploading sensitive content.
+Start command: `npm start --prefix backend`. Set NODE_ENV=production, APP_ORIGIN to the deployed HTTPS origin (without trailing slash), DATABASE_URL to the dedicated database connection, and SMTP configuration only if an authorized reachable sender exists; common SMTP ports are blocked on Render Free, so an approved HTTPS email sender is the recommended later enhancement. Express serves both the frontend build and the API. Production cookies are Secure and HttpOnly. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
 
 ## Verification
 

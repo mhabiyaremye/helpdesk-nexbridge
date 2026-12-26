@@ -1,4 +1,4 @@
-import type { User, Ticket, TicketUpdate, NewTicket, TicketNotification } from '@/types/domain'
+import type { User, Ticket, TicketUpdate, NewTicket, TicketNotification, EmployeeAccount, AccountAction, AccountActivity, AccountActionResult } from '@/types/domain'
 
 export class ApiError extends Error {
   status: number
@@ -19,6 +19,8 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
 }
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) })
 export const authApi = {
+  register: (name: string, email: string) => request<{message: string}>('/auth/register',json('POST',{name,email})),
+  changePassword: (currentPassword: string,password: string) => request<{message: string}>('/auth/change-password',json('POST',{currentPassword,password})),
   me: () => request<User>('/auth/me'),
   login: (email: string, password: string) => request<User>('/auth/login', json('POST', { email, password })),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
@@ -45,3 +47,9 @@ export const listTechnicians = () => request<User[]>('/technicians')
 export const listNotifications = (_user: User) => { void _user; return request<TicketNotification[]>('/notifications') }
 export const markNotificationRead = (_user: User,id: string) => { void _user; return request<void>('/notifications/'+encodeURIComponent(id)+'/read',{method:'PATCH'}) }
 export const markAllNotificationsRead = (_user: User) => { void _user; return request<void>('/notifications/read-all',{method:'PATCH'}) }
+
+export const accountApi = {
+  list: () => request<EmployeeAccount[]>('/accounts'),
+  activity: (id:number) => request<AccountActivity[]>('/accounts/'+id+'/activity'),
+  action: (id:number,action:AccountAction,identityVerified:boolean) => request<AccountActionResult>('/accounts/'+id+'/action',json('POST',{action,identityVerified})),
+}

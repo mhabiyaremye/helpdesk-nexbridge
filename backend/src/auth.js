@@ -1,6 +1,7 @@
 const express = require('express')
 const { rateLimit } = require('express-rate-limit')
 const { transaction } = require('./db')
+const { audit, issueLink } = require('./account-lifecycle')
 const { SESSION_HOURS, COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser } = require('./security')
 function error(status, message) { return Object.assign(new Error(message), { status }) }
 function limit(max, windowMs) {
@@ -16,6 +17,16 @@ function authRoutes(pool, { origin, secure, mail }) {
     req.user = publicUser(result.rows[0])
     next()
   }
+  router.post('/register',limit(8,15*60*1000),async(req,res)=>{
+    const name=typeof req.body.name==='string'?req.body.name.trim():''
+    const email=typeof req.body.email==='string'?req.body.email.trim().toLowerCase():''
+    if(!name||name.length>100||!validEmail(email))throw error(400,'Enter your full name and a valid email address.')
+    await transaction(pool,async db=>{
+      const created=await db.query("INSERT INTO users(name,email,role,active,account_state) VALUES ($1,$2,'employee',false,'pending') ON CONFLICT (email) DO NOTHING RETURNING id",[name,email])
+      if(created.rowCount)await audit(db,created.rows[0].id,null,'registered')
+    })
+    res.status(202).json({message:'If this address is eligible, IT will review the request. Contact IT to verify your identity and receive an activation link.'})
+  })
   router.post('/login', limit(15, 15 * 60 * 1000), async (req,res) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : ''
     const password = req.body.password
@@ -39,24 +50,46 @@ function authRoutes(pool, { origin, secure, mail }) {
     res.clearCookie(COOKIE,cookieOptions(secure)).status(204).end()
   })
   router.post('/forgot-password',limit(5,15*60*1000),async(req,res)=>{
-    if (!mail) throw error(503,'Password recovery email is unavailable. Contact IT support.')
     const email = typeof req.body.email==='string'?req.body.email.trim().toLowerCase():''
     if (!validEmail(email)) throw error(400,'Enter a valid email address.')
-    const raw = token()
-    const eligible = await transaction(pool,async db=>{
-      const user=(await db.query('SELECT id,email FROM users WHERE email=$1 AND active AND password_hash IS NOT NULL FOR UPDATE',[email])).rows[0]
-      if (!user) return null
-      await db.query("DELETE FROM account_tokens WHERE user_id=$1 AND purpose='reset'",[user.id])
-      await db.query("INSERT INTO account_tokens(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,'reset',now()+interval '30 minutes')",[hashToken(raw),user.id])
-      return user.email
+    const eligible=await transaction(pool,async db=>{
+      const user=(await db.query("SELECT id,email,role FROM users WHERE email=$1 AND active AND account_state='approved' AND password_hash IS NOT NULL FOR UPDATE",[email])).rows[0]
+      if(!user)return null
+      const created=await db.query("INSERT INTO recovery_requests(user_id) VALUES ($1) ON CONFLICT (user_id) WHERE state='pending' DO NOTHING RETURNING id",[user.id])
+      if(created.rowCount)await audit(db,user.id,null,'recovery_requested')
+      return user
     })
-    // Generic response, never disclose whether the address has an account.
-    if (eligible) {
-      const url = new URL('/reset-password',origin)
-      url.hash='token='+raw
-      void Promise.resolve().then(()=>mail(eligible,'Nexbridge HelpDesk password reset','Use this link within 30 minutes to reset your password: '+url.href+'\nIf you did not request this, ignore this email.')).catch(()=>console.error('Password recovery mail delivery failed.'))
+    // Email is optional; the stored manual request survives server restarts.
+    // Use a generic response for eligible, missing and disabled addresses.
+    if (mail && eligible) {
+      void (async()=>{
+        let link
+        await transaction(pool,async db=>{
+          const user=(await db.query("SELECT id FROM users WHERE id=$1 AND active AND password_hash IS NOT NULL FOR UPDATE",[eligible.id])).rows[0]
+          if(!user)return
+          link=await issueLink(db,user.id,'reset',origin)
+        })
+        if(link)await mail(eligible.email,'Nexbridge HelpDesk password reset','Use this link within 30 minutes to reset your password: '+link.url+'\nIf you did not request this, ignore this email.')
+      })().catch(()=>console.error('Password recovery mail delivery failed; IT recovery request remains pending.'))
     }
-    res.status(202).json({message:'If your account is eligible, a password reset link will be sent. Check your inbox or contact IT.'})
+    res.status(202).json({message:mail?'If eligible, your request was recorded. Check your email or contact IT for recovery.':'If eligible, your recovery request was recorded. Contact IT to verify your identity and receive a private reset link.'})
+  })
+  router.post('/change-password',requireUser,limit(8,15*60*1000),async(req,res)=>{
+    const {currentPassword,password}=req.body
+    if(!validPassword(password)||password===currentPassword||typeof currentPassword!=='string'||currentPassword.length>128)throw error(400,'Choose a different new password of 12–128 characters.')
+    const original=(await pool.query('SELECT password_hash FROM users WHERE id=$1 AND active',[req.user.id])).rows[0]
+    if(!original||!await verifyPassword(currentPassword,original.password_hash))throw error(400,'Current password is incorrect.')
+    const replacement=await hashPassword(password)
+    await transaction(pool,async db=>{
+      const user=(await db.query('SELECT password_hash,active FROM users WHERE id=$1 FOR UPDATE',[req.user.id])).rows[0]
+      if(!user?.active||user.password_hash!==original.password_hash)throw error(409,'Your account changed. Sign in again.')
+      await db.query('UPDATE users SET password_hash=$1,account_updated_at=now() WHERE id=$2',[replacement,req.user.id])
+      await db.query('DELETE FROM sessions WHERE user_id=$1',[req.user.id])
+      await db.query('DELETE FROM account_tokens WHERE user_id=$1',[req.user.id])
+      await db.query("UPDATE recovery_requests SET state='cancelled',updated_at=now() WHERE user_id=$1 AND state IN ('pending','issued')",[req.user.id])
+      await audit(db,req.user.id,req.user.id,'password_changed')
+    })
+    res.clearCookie(COOKIE,cookieOptions(secure)).json({message:'Password changed. Sign in with your new password.'})
   })
   function consume(purpose) {
     return async(req,res)=>{
@@ -71,9 +104,11 @@ function authRoutes(pool, { origin, secure, mail }) {
         if(!user?.active || (purpose==='invite' ? Boolean(user.password_hash) : !user.password_hash)) throw error(400,'This link is invalid or expired.')
         const used=await db.query('DELETE FROM account_tokens WHERE token_hash=$1 AND purpose=$2 AND expires_at>now() RETURNING user_id',[digest,purpose])
         if(!used.rowCount) throw error(400,'This link is invalid or expired.')
-        await db.query('UPDATE users SET password_hash=$1 WHERE id=$2',[passwordHash,user.id])
+        await db.query('UPDATE users SET password_hash=$1,account_updated_at=now() WHERE id=$2',[passwordHash,user.id])
         await db.query('DELETE FROM sessions WHERE user_id=$1',[user.id])
         await db.query('DELETE FROM account_tokens WHERE user_id=$1',[user.id])
+        if(purpose==='reset')await db.query("UPDATE recovery_requests SET state='completed',updated_at=now() WHERE user_id=$1 AND state IN ('pending','issued')",[user.id])
+        await audit(db,user.id,user.id,purpose==='invite'?'activated':'recovery_completed')
       })
       res.clearCookie(COOKIE,cookieOptions(secure)).json({message:purpose==='invite'?'Account activated. Sign in with your new password.':'Password updated. Sign in again.'})
     }

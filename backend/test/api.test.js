@@ -6,12 +6,12 @@ const {migrate}=require('../src/db')
 const {Pool}=require('pg')
 const {hashPassword,token,hashToken}=require('../src/security')
 const origin='http://localhost:5173'
-let db,server,url,employee,tech,other,employeeId,techId,otherId,ticket,notices
+let db,server,url,fixturePool,employee,tech,other,employeeId,techId,otherId,ticket,notices
 const emails=[]
 function poolAdapter(pglite) {
   const query=async(sql,params=[])=>{
     if(sql.startsWith('SELECT pg_advisory_xact_lock')) return {rows:[],rowCount:1}
-    if(!params.length&&sql.includes('CREATE TABLE users (')) {await pglite.exec(sql);return {rows:[],rowCount:0}}
+    if(!params.length&&(sql.includes('CREATE TABLE users (')||sql.startsWith('ALTER TABLE users ADD COLUMN account_state'))) {await pglite.exec(sql);return {rows:[],rowCount:0}}
     const result=await pglite.query(sql,params)
     return {rows:result.rows,rowCount:result.rows.length || result.affectedRows || 0}
   }
@@ -29,6 +29,7 @@ before(async()=>{
   const testDatabase=process.env.TEST_DATABASE_URL
   db=testDatabase?new Pool({connectionString:testDatabase}):new PGlite()
   const pool=testDatabase?db:poolAdapter(db)
+  fixturePool=pool
   await migrate(pool)
   await migrate(pool)
   const hash=await hashPassword(password)
@@ -108,4 +109,83 @@ test('invite-only activation, reset link is single-use, prior session revoked, l
   assert.equal((await api('/auth/me',{cookie:employee})).status,401)
   assert.equal((await api('/auth/logout',{method:'POST',cookie:invited.cookie})).status,204)
   assert.equal((await api('/auth/me',{cookie:invited.cookie})).status,401)
+})
+
+test('public employee registration cannot grant privileges; IT approval and activation are required',async()=>{
+  await new Promise(resolve=>server.close(resolve))
+  server=createApp(fixturePool,{origin,mail:null}).listen(0,'127.0.0.1')
+  await new Promise(resolve=>server.once('listening',resolve));url='http://127.0.0.1:'+server.address().port
+  const email='new-employee@example.test', name='New Test Employee'
+  const request={name,email,role:'technician',password}
+  const first=await api('/auth/register',{method:'POST',body:request})
+  const duplicate=await api('/auth/register',{method:'POST',body:{...request,name:'Duplicate'}})
+  assert.equal(first.status,202);assert.deepEqual(duplicate.data,first.data)
+  assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
+  assert.equal((await api('/accounts',{cookie:other})).status,403)
+  const found=(await api('/accounts',{cookie:tech})).data.find(a=>a.email===email)
+  assert.equal(found.status,'pending');assert.equal(found.activated,false);assert.equal(found.name,name);assert.equal(found.password_hash,undefined)
+  const act='/accounts/'+found.id+'/action'
+  assert.equal((await api(act,{method:'POST',cookie:other,body:{action:'approve',identityVerified:true}})).status,403)
+  assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'approve',identityVerified:false}})).status,400)
+  assert.equal((await api('/accounts/'+techId+'/action',{method:'POST',cookie:tech,body:{action:'disable'}})).status,404)
+  const approved=await api(act,{method:'POST',cookie:tech,body:{action:'approve',identityVerified:true}})
+  assert.equal(approved.status,200,JSON.stringify(approved.data));assert.ok(approved.data.link.url.includes('/activate#token='))
+  assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
+  const raw=new URLSearchParams(new URL(approved.data.link.url).hash.slice(1)).get('token')
+  assert.equal((await api('/auth/activate',{method:'POST',body:{token:raw,password}})).status,200)
+  assert.equal((await api('/auth/activate',{method:'POST',body:{token:raw,password}})).status,400)
+  const account=await login(email);assert.equal(account.user.role,'employee')
+  assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'disable'}})).status,200)
+  assert.equal((await api('/auth/me',{cookie:account.cookie})).status,401)
+  assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
+  assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'enable',identityVerified:true}})).status,200)
+  assert.equal((await login(email)).user.role,'employee')
+  const events=(await api('/accounts/'+found.id+'/activity',{cookie:tech})).data.map(a=>a.action)
+  for(const action of ['registered','approved','activated','disabled','enabled'])assert.ok(events.includes(action))
+})
+test('rejected account remains inaccessible; duplicate requests do not reopen it',async()=>{
+  const email='rejected@example.test'
+  assert.equal((await api('/auth/register',{method:'POST',body:{name:'Rejected employee',email}})).status,202)
+  const account=(await api('/accounts',{cookie:tech})).data.find(a=>a.email===email)
+  assert.equal((await api('/accounts/'+account.id+'/action',{method:'POST',cookie:tech,body:{action:'reject'}})).status,200)
+  assert.equal((await api('/auth/register',{method:'POST',body:{name:'Try again',email}})).status,202)
+  assert.equal((await api('/accounts',{cookie:tech})).data.find(a=>a.id===account.id).status,'rejected')
+  assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
+  assert.equal((await api('/accounts/'+account.id+'/action',{method:'POST',cookie:tech,body:{action:'reconsider',identityVerified:true}})).status,200)
+  assert.equal((await api('/accounts',{cookie:tech})).data.find(a=>a.id===account.id).status,'pending')
+})
+test('manual IT recovery creates a persistent request without email and revokes sessions',async()=>{
+  const prior=url
+  const app=createApp(fixturePool,{origin,mail:null})
+  const manual=app.listen(0,'127.0.0.1')
+  await new Promise(resolve=>manual.once('listening',resolve))
+  url='http://127.0.0.1:'+manual.address().port
+  try{
+    const email='new-employee@example.test'
+    const signedIn=await login(email)
+    const submitted=await api('/auth/forgot-password',{method:'POST',body:{email}})
+    const missing=await api('/auth/forgot-password',{method:'POST',body:{email:'missing@example.test'}})
+    assert.equal(submitted.status,202);assert.deepEqual(submitted.data,missing.data)
+    assert.equal((await api('/auth/forgot-password',{method:'POST',body:{email}})).status,202)
+    const target=(await api('/accounts',{cookie:tech})).data.find(a=>a.email===email)
+    assert.ok(target.recoveryRequestedAt)
+    const action='/accounts/'+target.id+'/action'
+    assert.equal((await api(action,{method:'POST',cookie:tech,body:{action:'recovery',identityVerified:false}})).status,400)
+    const reset=await api(action,{method:'POST',cookie:tech,body:{action:'recovery',identityVerified:true}})
+    assert.equal(reset.status,200);assert.ok(reset.data.link.url.includes('/reset-password#token='))
+    const raw=new URLSearchParams(new URL(reset.data.link.url).hash.slice(1)).get('token')
+    const nextPassword='new-employee-password-123'
+    assert.equal((await api('/auth/reset-password',{method:'POST',body:{token:raw,password:nextPassword}})).status,200)
+    assert.equal((await api('/auth/reset-password',{method:'POST',body:{token:raw,password:nextPassword}})).status,400)
+    assert.equal((await api('/auth/me',{cookie:signedIn.cookie})).status,401)
+    assert.equal((await api('/accounts',{cookie:tech})).data.find(a=>a.id===target.id).recoveryRequestedAt,null)
+    const loginNew=await api('/auth/login',{method:'POST',body:{email,password:nextPassword}})
+    assert.equal(loginNew.status,200)
+    const cookie=loginNew.headers.get('set-cookie').split(';')[0]
+    const change={currentPassword:nextPassword,password:'changed-password-123'}
+    assert.equal((await api('/auth/change-password',{method:'POST',cookie,body:{...change,currentPassword:'wrong'}})).status,400)
+    assert.equal((await api('/auth/change-password',{method:'POST',cookie,body:change})).status,200)
+    assert.equal((await api('/auth/me',{cookie})).status,401)
+    assert.equal((await api('/auth/login',{method:'POST',body:{email,password:change.password}})).status,200)
+  }finally{url=prior;await new Promise(resolve=>manual.close(resolve))}
 })
