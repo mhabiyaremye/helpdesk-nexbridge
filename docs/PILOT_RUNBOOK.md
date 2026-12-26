@@ -1,0 +1,50 @@
+# Nexbridge HelpDesk — controlled pilot runbook
+
+Developed by Habiyaremye Mustakim. Intended for a small, authorized internal IT pilot. Do not expose real company or customer information until management approves the hosting, data-handling and pilot participants.
+
+## Local development
+
+1. Create a dedicated local PostgreSQL database (never use Fleet Master's database).
+2. Copy backend/.env.example to backend/.env and set DATABASE_URL and APP_ORIGIN=http://localhost:5173. Keep the real .env untracked.
+3. In backend, run npm ci, npm run migrate and npm run dev. The Express server uses port 3000.
+4. In frontend, run npm ci and npm run dev. Vite proxies /api to Express. Visit http://localhost:5173.
+5. From backend run the following with authorized email addresses and names, not passwords.
+
+```bash
+npm run invite -- technician technician@example.test "Pilot Technician"
+npm run invite -- employee employee@example.test "Pilot Employee"
+```
+
+Use actual approved addresses only when operating an authorized deployment. With SMTP, the invite is submitted to the configured mail server. Without SMTP, the operator receives a short-lived single-use activation link to share privately with the intended user. Never commit, post or send these links to a public channel. Users choose their own password, and the server decides their role. No default accounts or public registration.
+
+Operator controls:
+
+```bash
+npm run account -- disable employee@example.test
+npm run account -- enable employee@example.test
+npm run account -- recover employee@example.test
+```
+
+Disabling/enabling revokes outstanding sessions and links. Recover returns a private, one-time 30-minute link; verify the intended person's identity first.
+
+## Release preparation
+
+Use a dedicated database and same-origin HTTPS application. Server startup applies the versioned migrations; use a dedicated database role and TLS connection string. Configure environment variables directly in the hosting dashboard, never in source control. Build command from repository root:
+
+```bash
+npm ci --prefix frontend --include=dev && npm run build --prefix frontend && npm ci --prefix backend --omit=dev
+```
+
+Start command: `npm start --prefix backend`. Set NODE_ENV=production, APP_ORIGIN to the deployed HTTPS origin (without trailing slash), DATABASE_URL to the dedicated database connection, and SMTP configuration if an authorized reachable sender exists. Express serves both the frontend build and the API. Production cookies are Secure and HttpOnly. Configure authorization and SMTP before inviting real users. Ensure database backups and agreed retention before uploading sensitive content.
+
+## Verification
+
+- Backend: npm test (isolated PostgreSQL-compatible PGlite test database by default; CI also runs actual PostgreSQL via TEST_DATABASE_URL).
+- Frontend: npm run lint, npm test, npm run build.
+- Check login, invitation, password-reset behavior, employee submission with a synthetic screenshot, technician assignment and resolution, notification, cross-user isolation, session expiry/logout, mobile view, and developer footer.
+- Never use live company records in automated tests.
+- For pilot operations, use only approved internal users and synthetic/non-sensitive initial tickets; collect feedback before widening access.
+
+## Remaining production hardening
+
+Single instance per-IP rate limits, direct SMTP reset delivery (not a durable outbox), small pilot ticket list, image signatures rather than commercial malware scanning, and bytea storage are deliberate initial tradeoffs. Before broader rollout, implement centralized rate limiting, stronger enrollment controls/MFA, durable email delivery, monitoring/backup restore validation, pagination, file scanning and retention policies.

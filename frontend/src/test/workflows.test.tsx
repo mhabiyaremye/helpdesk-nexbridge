@@ -1,97 +1,113 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, within, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from '@/context/AuthProvider'
-import { AuthContext } from '@/context/auth'
-import { demoUsers } from '@/services/demo-tickets'
 import App from '@/App'
+import type { Ticket, User, TicketNotification } from '@/types/domain'
 
-function setup() {
-  const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
-  render(<MemoryRouter initialEntries={['/login']}><QueryClientProvider client={client}><AuthProvider><App/></AuthProvider></QueryClientProvider></MemoryRouter>)
-  return userEvent.setup({ delay: null })
+const employee:User={id:1,name:'Alex Test',email:'employee@example.test',role:'employee'}
+const technician:User={id:2,name:'Jordan Test',email:'tech@example.test',role:'technician'}
+const credit='Habiyaremye Mustakim'
+const now='2026-12-26T12:00:00Z'
+function setup(initial='/login', existing:User|null=null) {
+  let account=existing
+  let ticket:Ticket={id:1001,title:'Admin room TV feed',description:'The display has no CCTV picture.',category:'CCTV',deviceType:'TV / monitor',location:'Admin room',status:'open',priority:'medium',reporter:employee,assignedTo:null,createdAt:now,updatedAt:now,resolution:'',attachments:[],comments:[],activity:[]}
+  const notifications:TicketNotification[]=[{id:'notice-1',recipientId:employee.id,ticketId:ticket.id,title:'Ticket resolved',message:'Review the resolution notes.',createdAt:now,readAt:null}]
+  const mock=vi.fn(async(input:RequestInfo|URL,init?:RequestInit)=>{
+    const path=String(input)
+    const method=init?.method||'GET'
+    const body=typeof init?.body==='string'?JSON.parse(init.body):null
+    const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}})
+    if(path==='/api/auth/me')return account?json(account):json({error:'Sign in'},401)
+    if(path==='/api/auth/login'){account=body.email===technician.email?technician:employee;return json(account)}
+    if(path==='/api/auth/logout'){account=null;return new Response(null,{status:204})}
+    if(path==='/api/auth/forgot-password')return json({message:'If eligible, a reset link will be sent.'},202)
+    if(path==='/api/auth/activate')return json({message:'Account activated. Sign in with your new password.'})
+    if(!account)return json({error:'Sign in'},401)
+    if(path==='/api/technicians')return json([technician])
+    if(path==='/api/tickets'&&method==='GET')return json([ticket])
+    if(path==='/api/tickets'&&method==='POST'){
+      const f=init?.body as FormData
+      ticket={...ticket,id:1002,title:String(f.get('title')),description:String(f.get('description')),deviceType:f.get('deviceType') as Ticket['deviceType'],category:f.get('category') as Ticket['category'],location:String(f.get('location'))}
+      return json(ticket,201)
+    }
+    if(path==='/api/tickets/'+ticket.id&&method==='PATCH'){
+      ticket={...ticket,status:body.status,priority:body.priority,assignedTo:body.assignedToId?technician:null,resolution:body.resolution}
+      return json(ticket)
+    }
+    if(path==='/api/tickets/'+ticket.id)return json(ticket)
+    if(path==='/api/notifications')return json(notifications)
+    if(path==='/api/notifications/notice-1/read'){notifications[0].readAt=now;return new Response(null,{status:204})}
+    return json({error:'Unknown endpoint'},404)
+  })
+  vi.stubGlobal('fetch',mock)
+  const client=new QueryClient({defaultOptions:{queries:{retry:false}}})
+  render(<MemoryRouter initialEntries={[initial]}><QueryClientProvider client={client}><AuthProvider><App/></AuthProvider></QueryClientProvider></MemoryRouter>)
+  return {user:userEvent.setup({delay:null}),mock}
 }
-describe('frontend demo journeys',()=>{
-  it('shows distinct employee and technician dashboards and link-driven filters', async()=>{
-    const user=setup()
-    await user.click(screen.getByRole('button',{name:'Employee demo'}))
-    expect(await screen.findByRole('heading',{name:'My active requests'})).toBeInTheDocument()
-    expect(screen.queryByRole('heading',{name:'Priority work queue'})).not.toBeInTheDocument()
-    await user.click(screen.getByRole('link',{name:/Awaiting support/}))
-    expect(screen.getByRole('button',{name:/^Open \d+$/})).toHaveAttribute('aria-pressed','true')
-    expect(screen.queryByText('Meeting room display not detected')).not.toBeInTheDocument()
-    await user.click(screen.getByRole('button',{name:'Switch to technician demo'}))
-    expect(await screen.findByRole('heading',{name:'Priority work queue'})).toBeInTheDocument()
-    expect(screen.queryByRole('heading',{name:'My active requests'})).not.toBeInTheDocument()
-    expect(screen.queryByRole('link',{name:'New ticket'})).not.toBeInTheDocument()
-    await user.click(screen.getByRole('link',{name:/High priority/}))
-    expect(screen.getByRole('button',{name:/^Unresolved/})).toHaveAttribute('aria-pressed','true')
-    expect(screen.getByLabelText('Filter by priority')).toHaveValue('high')
-    expect(screen.queryByRole('link',{name:'New ticket'})).not.toBeInTheDocument()
-  })
-  it('blocks direct technician access to the employee submission route', async()=>{
-    const client = new QueryClient({defaultOptions:{queries:{retry:false}}})
-    render(<MemoryRouter initialEntries={['/tickets/new']}><QueryClientProvider client={client}><AuthContext.Provider value={{user:demoUsers.technician,enterDemo:()=>{},signOut:()=>{}}}><App/></AuthContext.Provider></QueryClientProvider></MemoryRouter>)
-    expect(await screen.findByRole('heading',{name:'All tickets'})).toBeInTheDocument()
-    expect(screen.queryByRole('heading',{name:'Submit a support ticket'})).not.toBeInTheDocument()
-  })
-  it('shows authentication without pretending that a reset email was sent', async()=>{
-    const user=setup()
-    await user.click(screen.getByRole('link',{name:'Forgot password?'}))
-    fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'demo@example.test'}})
-    await user.click(screen.getByRole('button',{name:'Request reset link'}))
-    expect(await screen.findByRole('status')).toHaveTextContent('No credentials were sent')
-  })
-  it('lets the employee create a classified ticket and view its details',async()=>{
-    const user=setup()
-    await user.click(screen.getByRole('button',{name:'Employee demo'}))
+afterEach(()=>vi.unstubAllGlobals())
+describe('authenticated HelpDesk interface',()=>{
+  it('signs in and shows employee workspace and credit, without demo controls',async()=>{
+    const {user,mock}=setup()
+    expect(await screen.findByRole('heading',{name:'Welcome back'})).toBeInTheDocument()
+    expect(screen.getByText(credit)).toBeInTheDocument()
+    expect(screen.queryByText(/demo/i)).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Email address'),{target:{value:employee.email}})
+    fireEvent.change(screen.getByLabelText('Password'),{target:{value:'test-only-passphrase'}})
+    await user.click(screen.getByRole('button',{name:'Sign in'}))
     expect(await screen.findByRole('heading',{name:'Welcome, Alex'})).toBeInTheDocument()
-    await user.click(within(screen.getByRole('navigation',{name:'Main navigation'})).getByRole('link',{name:'New ticket'}))
+    expect(screen.getByText(credit)).toBeInTheDocument()
+    expect(screen.queryByRole('button',{name:/switch to/i})).not.toBeInTheDocument()
+    expect(mock).toHaveBeenCalledWith('/api/auth/login',expect.objectContaining({method:'POST'}))
+    await user.click(screen.getByRole('button',{name:'Sign out'}))
+    expect(await screen.findByRole('heading',{name:'Welcome back'})).toBeInTheDocument()
+  })
+  it('blocks technician submission route and hides ticket creation',async()=>{
+    const {user}=setup('/tickets/new',technician)
+    expect(await screen.findByRole('heading',{name:'All tickets'})).toBeInTheDocument()
+    expect(screen.queryByRole('link',{name:'New ticket'})).not.toBeInTheDocument()
+    expect(screen.getByText(credit)).toBeInTheDocument()
+    await user.click(await screen.findByRole('link',{name:'Admin room TV feed'}))
+    expect(await screen.findByRole('heading',{name:'Manage ticket'})).toBeInTheDocument()
+    await screen.findByRole('option',{name:'Jordan Test (me)'})
+    expect(screen.getByText(credit)).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Assigned technician'),'2')
+    await user.selectOptions(screen.getByLabelText('Status'),'resolved')
+    fireEvent.change(screen.getByLabelText('Resolution notes'),{target:{value:'Restored camera feed.'}})
+    await user.click(screen.getByRole('button',{name:'Save changes'}))
+    expect(await screen.findByText('This ticket is resolved')).toBeInTheDocument()
+  })
+  it('submits a real multipart request as the employee',async()=>{
+    const {user,mock}=setup('/tickets/new',employee)
+    expect(await screen.findByRole('heading',{name:'Submit a support ticket'})).toBeInTheDocument()
+    expect(screen.getByText(credit)).toBeInTheDocument()
     await user.selectOptions(screen.getByLabelText('Device or service *'),'MacBook')
     await user.selectOptions(screen.getByLabelText('Issue category *'),'Hardware')
-    fireEvent.change(screen.getByLabelText('Issue title *'),{target:{value:'Keyboard test issue'}})
-    fireEvent.change(screen.getByLabelText('Description *'),{target:{value:'Key does not respond.'}})
+    fireEvent.change(screen.getByLabelText('Issue title *'),{target:{value:'Keyboard not responding'}})
+    fireEvent.change(screen.getByLabelText('Description *'),{target:{value:'Keys are not responding.'}})
     await user.click(screen.getByRole('button',{name:'Submit ticket'}))
-    expect(await screen.findByRole('heading',{name:'Keyboard test issue'})).toBeInTheDocument()
-    expect(screen.getByText('MacBook')).toBeInTheDocument()
+    expect(await screen.findByRole('heading',{name:'Keyboard not responding'})).toBeInTheDocument()
+    const call=mock.mock.calls.find(c=>c[0]==='/api/tickets'&&c[1]?.method==='POST')
+    expect(call?.[1]?.body).toBeInstanceOf(FormData)
     expect(screen.queryByRole('heading',{name:'Manage ticket'})).not.toBeInTheDocument()
   })
-  it('takes an employee ticket through technician assignment, resolution and notification back to the employee', async()=>{
-    const user=setup()
-    await user.click(screen.getByRole('button',{name:'Employee demo'}))
-    await user.click(within(screen.getByRole('navigation',{name:'Main navigation'})).getByRole('link',{name:'New ticket'}))
-    await user.selectOptions(screen.getByLabelText('Device or service *'),'iPhone')
-    await user.selectOptions(screen.getByLabelText('Issue category *'),'Telephony')
-    fireEvent.change(screen.getByLabelText('Location / department (optional)'),{target:{value:'Admin room'}})
-    fireEvent.change(screen.getByLabelText('Issue title *'),{target:{value:'Demo iPhone calling issue'}})
-    fireEvent.change(screen.getByLabelText('Description *'),{target:{value:'Calls fail to connect.'}})
-    await user.click(screen.getByRole('button',{name:'Submit ticket'}))
-    expect(await screen.findByRole('heading',{name:'Demo iPhone calling issue'})).toBeInTheDocument()
-    await user.click(screen.getByRole('button',{name:'Switch to technician demo'}))
-    await user.click(screen.getByRole('link',{name:'All tickets'}))
-    await user.selectOptions(screen.getByLabelText('Filter by device'),'iPhone')
-    await user.click(await screen.findByRole('link',{name:'Demo iPhone calling issue'}))
-    await user.selectOptions(await screen.findByLabelText('Assigned technician'),String(demoUsers.technician.id))
-    await user.selectOptions(screen.getByLabelText('Status'),'in_progress')
-    await user.click(screen.getByRole('button',{name:'Save changes'}))
-    expect(await screen.findByText('Demo ticket updated.')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Add a ticket update'),{target:{value:'Checking the phone settings.'}})
-    await user.click(screen.getByRole('button',{name:'Post update'}))
-    expect(await screen.findByText('Checking the phone settings.')).toBeInTheDocument()
-    await user.selectOptions(screen.getByLabelText('Status'),'resolved')
-    fireEvent.change(screen.getByLabelText('Resolution notes'),{target:{value:'Restored the calling configuration.'}})
-    await user.click(screen.getByRole('button',{name:'Save changes'}))
-    expect(await screen.findByText('This ticket is resolved')).toBeInTheDocument()
-    await user.click(screen.getByRole('button',{name:'Switch to employee demo'}))
-    await user.click(await screen.findByRole('link',{name:/Notifications,.*unread/}))
-    await screen.findAllByText('Ticket resolved')
-    const notice = screen.getByText(/Your request HD-\d+, Demo iPhone calling issue, has been resolved/).closest('li')!
-    await user.click(within(notice).getByRole('link',{name:/View ticket HD-/}))
-    expect(await screen.findByText('This ticket is resolved')).toBeInTheDocument()
-    expect(screen.getAllByText('Restored the calling configuration.').length).toBeGreaterThan(0)
-    expect(screen.queryByRole('heading',{name:'Manage ticket'})).not.toBeInTheDocument()
-    expect(screen.getByText('Checking the phone settings.')).toBeInTheDocument()
+  it('requests recovery using the real API contract',async()=>{
+    const {user,mock}=setup('/forgot-password')
+    expect(await screen.findByRole('heading',{name:'Forgot your password?'})).toBeInTheDocument()
+    expect(screen.getByText(credit)).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Email address'),{target:{value:employee.email}})
+    await user.click(screen.getByRole('button',{name:'Request reset link'}))
+    expect(await screen.findByRole('status')).toHaveTextContent('If eligible')
+    expect(mock).toHaveBeenCalledWith('/api/auth/forgot-password',expect.objectContaining({method:'POST'}))
+  })
+  it('shows scoped notifications and marks a notice read',async()=>{
+    const {user}=setup('/notifications',employee)
+    expect(await screen.findByRole('heading',{name:'Notifications'})).toBeInTheDocument()
+    expect(screen.getByText(credit)).toBeInTheDocument()
+    const notice=(await screen.findByText('Ticket resolved')).closest('li')!
+    await user.click(within(notice).getByRole('button',{name:/Mark notification/}))
+    expect(await screen.findByText(/0 unread ·/)).toBeInTheDocument()
   })
 })

@@ -1,12 +1,58 @@
-const express = require("express");
-const app = express();
-const PORT = 3000;
-
-app.get("/", (req,res) => {
-    res.send ("Helpdesk Nexbridge API is running")
-});
-
-app.listen(PORT, () => {
-    console.log(`Server is running on port ${PORT}`);
-    
-})
+require('dotenv').config()
+const express=require('express')
+const path=require('node:path')
+const fs=require('node:fs')
+const { createPool, migrate }=require('./db')
+const { authRoutes, error, limit }=require('./auth')
+const { ticketRoutes }=require('./tickets')
+const { createMailer }=require('./mailer')
+function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) {
+  if(!origin || new URL(origin).origin!==origin) throw new Error('APP_ORIGIN must be an exact HTTP(S) origin.')
+  if(secure && !origin.startsWith('https://')) throw new Error('Production requires an HTTPS APP_ORIGIN.')
+  const app=express()
+  app.disable('x-powered-by')
+  if(secure) app.set('trust proxy',1)
+  app.use((req,res,next)=>{
+    res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+    if(secure) res.set('Strict-Transport-Security','max-age=31536000')
+    next()
+  })
+  app.use('/api',(req,res,next)=>{
+    res.set('Cache-Control','no-store')
+    if(!['GET','HEAD','OPTIONS'].includes(req.method)&&req.headers.origin!==origin) return next(error(403,'Invalid request origin.'))
+    next()
+  })
+  app.use(express.json({limit:'32kb'}))
+  app.use((req,res,next)=>{if(req.body===undefined)req.body={};next()})
+  app.get('/api/health',async(req,res)=>{await pool.query('SELECT 1');res.json({status:'ok'})})
+  const {router,requireUser}=authRoutes(pool,{origin,secure,mail})
+  app.use('/api/auth',router)
+  app.use('/api',requireUser,limit(400,60*1000),ticketRoutes(pool))
+  app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint not found.'}))
+  if(serveFrontend) {
+    const directory=path.resolve(__dirname,'../../frontend/dist')
+    if(!fs.existsSync(path.join(directory,'index.html'))) throw new Error('Build the frontend first.')
+    app.use(express.static(directory,{index:false,dotfiles:'deny'}))
+    app.get('/{*path}',(req,res)=>res.sendFile(path.join(directory,'index.html')))
+  } else app.get('/',(req,res)=>res.send('HelpDesk Nexbridge API is running'))
+  app.use((err,req,res,next)=>{
+    if(res.headersSent) return next(err)
+    const uploadError=err.name==='MulterError'
+    const status=uploadError?400:(Number.isInteger(err.status)&&err.status>=400&&err.status<=503?err.status:500)
+    if(status>=500) console.error('Request failed:',err.code||err.name)
+    res.status(status).json({error:uploadError?'Attachment limits exceeded (3 images, 5 MB each).':status===500||status===502?'Something went wrong. Try again or contact IT.':err.message})
+  })
+  return app
+}
+async function start() {
+  const pool=createPool()
+  try {
+    await migrate(pool)
+    const secure=process.env.NODE_ENV==='production'
+    const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure})
+    const server=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('HelpDesk API listening.'))
+    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
+  } catch(err){await pool.end();throw err}
+}
+if(require.main===module) start().catch(err=>{console.error('Startup failed:',err.message);process.exitCode=1})
+module.exports={createApp}

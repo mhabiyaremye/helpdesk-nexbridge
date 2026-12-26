@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from 'react'
 import { useOutletContext, useParams, Link } from 'react-router'
 import { ArrowLeft, FileImage, CircleCheck, MessageSquare, UserRound, History } from 'lucide-react'
-import { useTicket, useUpdateTicket, useAddComment } from '@/services/ticket-queries'
+import { useTicket, useUpdateTicket, useAddComment, useTechnicians } from '@/services/ticket-queries'
 import { Status, PriorityBadge } from '@/components/TicketTable'
 import { formatDate, formatDateTime } from '@/lib/format'
 import type { User, Ticket, TicketStatus, Priority } from '@/types/domain'
 
 function TechnicianForm({ user, ticket }: { user: User; ticket: Ticket }) {
   const save = useUpdateTicket(user, ticket.id)
+  const technicians = useTechnicians(user)
   const [status, setStatus] = useState(ticket.status)
   const [priority, setPriority] = useState(ticket.priority)
   const [assignedToId, setAssignedToId] = useState(ticket.assignedTo?.id ?? null)
@@ -23,7 +24,7 @@ function TechnicianForm({ user, ticket }: { user: User; ticket: Ticket }) {
     <div className="form-section">
       <h2>Manage ticket</h2>
       <label htmlFor="assigned-to">Assigned technician</label>
-      <select id="assigned-to" value={assignedToId ?? ''} onChange={e => setAssignedToId(e.target.value ? Number(e.target.value) : null)}><option value="">Unassigned</option><option value={user.id}>{user.name} (me)</option></select>
+      <select id="assigned-to" value={assignedToId ?? ''} onChange={e => setAssignedToId(e.target.value ? Number(e.target.value) : null)}><option value="">Unassigned</option>{technicians.data?.map(tech=><option key={tech.id} value={tech.id}>{tech.name}{tech.id===user.id?" (me)":""}</option>)}</select>
       <label htmlFor="status">Status</label>
       <select id="status" value={status} onChange={e => setStatus(e.target.value as TicketStatus)}><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select>
       <label htmlFor="priority">Priority</label>
@@ -32,8 +33,9 @@ function TechnicianForm({ user, ticket }: { user: User; ticket: Ticket }) {
       <textarea id="resolution" rows={4} value={resolution} maxLength={3000} onChange={e => setResolution(e.target.value)} required={status === 'resolved'} disabled={status !== 'resolved'} placeholder={status === 'resolved' ? 'Document the completed work…' : 'Select Resolved to record the final outcome.'} />
       <p className="form-hint">Assign a technician before starting or resolving a ticket. Progress updates can be posted in the conversation.</p>
       {save.error && <p role="alert" className="form-error">{save.error.message}</p>}
-      {saved && <p role="status" className="text-green-700 text-sm">Demo ticket updated.</p>}
-      <button className="primary-button" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save changes'}</button>
+      {saved && <p role="status" className="text-green-700 text-sm">Ticket updated.</p>}
+      {technicians.isError&&<p role="alert" className="form-error">Unable to load technicians. Refresh and try again.</p>}
+      <button className="primary-button" disabled={save.isPending || technicians.isPending || technicians.isError}>{save.isPending ? 'Saving…' : 'Save changes'}</button>
     </div>
   </form>
 }
