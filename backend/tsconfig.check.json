@@ -4,6 +4,6 @@
     "checkJs": true,
     "noEmit": true
   },
-  "include": ["src/security.js", "src/account-lifecycle.js", "src/db.js", "src/types/pg.d.ts"],
+  "include": ["src/security.js", "src/account-lifecycle.js", "src/db.js", "src/mailer.js", "src/types/pg.d.ts"],
   "exclude": ["node_modules", "dist"]
 }
