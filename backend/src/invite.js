@@ -85,11 +85,12 @@ async function runInvitation(argv, options = {}) {
     const rawToken = token()
 
     await transaction(pool, async db => {
-      /** @type {{id: number, role: string, password_hash: string | null, active: boolean} | undefined} */
-      const existing = (await db.query(
-        'SELECT id,role,password_hash,active FROM users WHERE email=$1 FOR UPDATE',
-        [email],
-      )).rows[0]
+      const existing = /** @type {{id: number, role: string, password_hash: string | null, active: boolean} | undefined} */ (
+        (await db.query(
+          'SELECT id,role,password_hash,active FROM users WHERE email=$1 FOR UPDATE',
+          [email],
+        )).rows[0]
+      )
 
       if (existing && (!existing.active || existing.password_hash || existing.role !== role)) {
         throw new Error('Account already active, disabled, or assigned another role. No changes made.')
