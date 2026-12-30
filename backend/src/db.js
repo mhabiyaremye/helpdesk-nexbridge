@@ -1,6 +1,7 @@
 const { Pool } = require('pg')
 const fs = require('node:fs/promises')
 const path = require('node:path')
+const { createHash } = require('node:crypto')
 
 /**
  * The small query surface shared by node-postgres and the PGlite test adapter.
@@ -22,19 +23,31 @@ const path = require('node:path')
  * @property {() => Promise<DatabaseClient>} connect
  */
 
+/** @typedef {DatabasePool & { end: () => Promise<void> }} ClosableDatabasePool */
+
 /**
- * Create the application's PostgreSQL connection pool.
- *
- * @returns {DatabasePool}
+ * Create a PostgreSQL connection pool.
+ * @param {string | undefined} connectionString
+ * @returns {ClosableDatabasePool}
  */
-function createPool() {
-  if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.')
-  return new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 })
+function createPool(connectionString = process.env.DATABASE_URL) {
+  if (!connectionString) throw new Error('DATABASE_URL is required.')
+  return new Pool({ connectionString, max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 })
+}
+
+/**
+ * Use a dedicated migration role in production. Local development may reuse DATABASE_URL.
+ * @returns {ClosableDatabasePool}
+ */
+function createMigrationPool() {
+  const connectionString = process.env.MIGRATOR_DATABASE_URL ||
+    (process.env.NODE_ENV === 'production' ? undefined : process.env.DATABASE_URL)
+  if (!connectionString) throw new Error('MIGRATOR_DATABASE_URL is required in production.')
+  return createPool(connectionString)
 }
 
 /**
  * Run work atomically on one checked-out database client.
- *
  * @template T
  * @param {DatabasePool} pool
  * @param {(db: DatabaseClient) => Promise<T>} fn
@@ -42,27 +55,107 @@ function createPool() {
  */
 async function transaction(pool, fn) {
   const db = await pool.connect()
-  try { await db.query('BEGIN'); const result = await fn(db); await db.query('COMMIT'); return result }
-  catch (error) { await db.query('ROLLBACK'); throw error }
-  finally { db.release() }
+  try {
+    await db.query('BEGIN')
+    const result = await fn(db)
+    await db.query('COMMIT')
+    return result
+  } catch (error) {
+    try {
+      await db.query('ROLLBACK')
+    } catch (rollbackError) {
+      if (error instanceof Error) {
+        Object.defineProperty(error, 'rollbackError', { value: rollbackError, configurable: true })
+      }
+    }
+    throw error
+  } finally {
+    db.release()
+  }
 }
 
 /**
- * Apply pending SQL migrations while holding the transaction-scoped advisory lock.
- *
+ * Parse and validate migration filenames, rejecting ambiguous or duplicate versions.
+ * @param {string[]} filenames
+ * @returns {Array<{ name: string, version: number }>}
+ */
+function orderMigrations(filenames) {
+  const migrations = filenames.filter(name => name.endsWith('.sql')).map(name => {
+    const match = /^(\d+)_([a-z0-9][a-z0-9_-]*)\.sql$/.exec(name)
+    if (!match) throw new Error(`Invalid migration filename: ${name}`)
+    const version = Number(match[1])
+    if (!Number.isSafeInteger(version) || version < 1) {
+      throw new Error(`Invalid migration version in filename: ${name}`)
+    }
+    return { name, version }
+  }).sort((a, b) => a.version - b.version)
+
+  const versions = new Set()
+  for (const migration of migrations) {
+    if (versions.has(migration.version)) {
+      throw new Error(`Duplicate migration version: ${migration.version}`)
+    }
+    versions.add(migration.version)
+  }
+  return migrations
+}
+
+/** @param {string} sql */
+function migrationChecksum(sql) {
+  return createHash('sha256').update(sql, 'utf8').digest('hex')
+}
+
+/**
+ * Apply pending SQL migrations atomically while holding a transaction-scoped advisory lock.
  * @param {DatabasePool} pool
+ * @param {{ migrationsDir?: string }} [options]
  * @returns {Promise<void>}
  */
-async function migrate(pool) {
+async function migrate(pool, options = {}) {
   await transaction(pool, async db => {
     await db.query('SELECT pg_advisory_xact_lock(12732612)')
     await db.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
-    const dir = path.join(__dirname, '../migrations')
-    for (const name of (await fs.readdir(dir)).filter(n => /^\d+_.*\.sql$/.test(n)).sort()) {
-      if ((await db.query('SELECT name FROM schema_migrations WHERE name=$1', [name])).rowCount) continue
-      await db.query(await fs.readFile(path.join(dir, name), 'utf8'))
-      await db.query('INSERT INTO schema_migrations(name) VALUES ($1)', [name])
+    await db.query('ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum text')
+
+    const dir = options.migrationsDir || path.join(__dirname, '../migrations')
+    const migrations = orderMigrations(await fs.readdir(dir))
+    const checksums = new Map()
+    for (const migration of migrations) {
+      checksums.set(migration.name, migrationChecksum(await fs.readFile(path.join(dir, migration.name), 'utf8')))
+    }
+
+    const applied = await db.query('SELECT name, checksum FROM schema_migrations')
+    const availableNames = new Set(migrations.map(migration => migration.name))
+    for (const row of applied.rows) {
+      const name = String(row.name)
+      if (!availableNames.has(name)) {
+        throw new Error(`Applied migration is missing from repository: ${name}`)
+      }
+      const expected = checksums.get(name)
+      if (row.checksum == null) {
+        // One-time compatibility baseline for databases created before checksums existed.
+        await db.query('UPDATE schema_migrations SET checksum=$1 WHERE name=$2 AND checksum IS NULL', [expected, name])
+      } else if (row.checksum !== expected) {
+        throw new Error(`Applied migration checksum mismatch: ${name}`)
+      }
+    }
+
+    for (const migration of migrations) {
+      const checksum = /** @type {string} */ (checksums.get(migration.name))
+      if (applied.rows.some(row => row.name === migration.name)) continue
+      try {
+        await db.query(await fs.readFile(path.join(dir, migration.name), 'utf8'))
+        await db.query('INSERT INTO schema_migrations(name, checksum) VALUES ($1, $2)', [migration.name, checksum])
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error
+          ? String(error.code)
+          : 'unknown'
+        const failure = new Error(`Migration ${migration.name} failed (database code: ${code}).`, { cause: error })
+        Object.defineProperty(failure, 'migrationName', { value: migration.name })
+        throw failure
+      }
     }
   })
 }
-module.exports = { createPool, transaction, migrate }
+
+module.exports = { createPool, createMigrationPool, transaction, migrate, orderMigrations, migrationChecksum }
