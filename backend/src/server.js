@@ -7,6 +7,19 @@ const { authRoutes, error, limit }=require('./auth')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
 const { createMailer }=require('./mailer')
+
+/**
+ * @typedef {import('./db').DatabasePool} DatabasePool
+ * @typedef {(to: string, subject: string, text: string) => Promise<import('nodemailer').SentMessageInfo>} Mailer
+ * @typedef {DatabasePool & { end: () => Promise<void> }} ClosableDatabasePool
+ */
+
+/**
+ * Compose the Express application without opening a listener or owning the pool.
+ * @param {DatabasePool} pool
+ * @param {{ origin?: string, secure?: boolean, mail?: Mailer | null, serveFrontend?: boolean }} [options]
+ * @returns {import('express').Express}
+ */
 function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) {
   if(!origin || new URL(origin).origin!==origin) throw new Error('APP_ORIGIN must be an exact HTTP(S) origin.')
   if(secure && !origin.startsWith('https://')) throw new Error('Production requires an HTTPS APP_ORIGIN.')
@@ -36,17 +49,25 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
     app.use(express.static(directory,{index:false,dotfiles:'deny'}))
     app.get('/{*path}',(req,res)=>res.sendFile(path.join(directory,'index.html')))
   } else app.get('/',(req,res)=>res.send('HelpDesk Nexbridge API is running'))
-  app.use((err,req,res,next)=>{
+  /** @type {import('express').ErrorRequestHandler} */
+  const handleError=(err,req,res,next)=>{
     if(res.headersSent) return next(err)
     const uploadError=err.name==='MulterError'
     const status=uploadError?400:(Number.isInteger(err.status)&&err.status>=400&&err.status<=503?err.status:500)
     if(status>=500) console.error('Request failed:',err.code||err.name)
     res.status(status).json({error:uploadError?'Attachment limits exceeded (3 images, 5 MB each).':status===500||status===502?'Something went wrong. Try again or contact IT.':err.message})
-  })
+  }
+  app.use(handleError)
   return app
 }
+
+/**
+ * Run migrations and start the production HTTP listener.
+ * The returned PostgreSQL pool is closable; test adapters are only passed to createApp.
+ * @returns {Promise<void>}
+ */
 async function start() {
-  const pool=createPool()
+  const pool=/** @type {ClosableDatabasePool} */ (createPool())
   try {
     await migrate(pool)
     const secure=process.env.NODE_ENV==='production'
