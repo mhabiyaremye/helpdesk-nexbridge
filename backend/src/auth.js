@@ -96,12 +96,10 @@ function authRoutes(pool, { origin, secure, mail }) {
     // Use a generic response for eligible, missing and disabled addresses.
     if (mail && eligible) {
       void (async()=>{
-        /** @type {{ url: string, expiresAt: Date | string } | null} */
-        let link = null
-        await transaction(pool,async db=>{
+        const link = await transaction(pool,async db=>{
           const user=/** @type {{ id: number } | undefined} */ ((await db.query("SELECT id FROM users WHERE id=$1 AND active AND password_hash IS NOT NULL FOR UPDATE",[eligible.id])).rows[0])
-          if(!user)return
-          link=await issueLink(db,user.id,'reset',origin)
+          if(!user)return null
+          return issueLink(db,user.id,'reset',origin)
         })
         if(link)await mail(eligible.email,'Nexbridge HelpDesk password reset','Use this link within 30 minutes to reset your password: '+link.url+'\nIf you did not request this, ignore this email.')
       })().catch(()=>console.error('Password recovery mail delivery failed; IT recovery request remains pending.'))
