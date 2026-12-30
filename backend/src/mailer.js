@@ -9,11 +9,12 @@ const nodemailer = require('nodemailer')
 /**
  * Create the optional SMTP mailer.
  * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @param {typeof nodemailer.createTransport} [createTransport=nodemailer.createTransport]
  * @returns {Mailer | null}
  */
-function createMailer(env = process.env) {
+function createMailer(env = process.env, createTransport = nodemailer.createTransport) {
   if (!env.SMTP_HOST || !env.SMTP_FROM) return null
-  const transport = nodemailer.createTransport({
+  const transport = createTransport({
     host: env.SMTP_HOST,
     port: Number(env.SMTP_PORT || 587),
     secure: env.SMTP_SECURE === 'true',
