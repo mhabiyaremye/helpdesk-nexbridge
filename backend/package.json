@@ -10,7 +10,11 @@
     "migrate": "node src/migrate.js",
     "invite": "node src/invite.js",
     "test": "node --test test/*.test.js",
-    "account": "node src/account.js"
+    "account": "node src/account.js",
+    "typecheck": "tsc --noEmit",
+    "check:syntax": "node --check src/account-lifecycle.js && node --check src/account.js && node --check src/accounts.js && node --check src/auth.js && node --check src/db.js && node --check src/invite.js && node --check src/mailer.js && node --check src/migrate.js && node --check src/security.js && node --check src/server.js && node --check src/tickets.js && node --check test/api.test.js",
+    "check": "npm run typecheck && npm run check:syntax && npm run lint",
+    "lint": "eslint ."
   },
   "dependencies": {
     "dotenv": "^18.0.10",
@@ -21,6 +25,11 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@electric-sql/pglite": "^0.6.4"
+    "@electric-sql/pglite": "^0.6.4",
+    "@types/node": "^24.19.5",
+    "typescript": "~6.0.0",
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
   }
 }
