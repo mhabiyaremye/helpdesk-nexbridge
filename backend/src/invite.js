@@ -114,15 +114,14 @@ async function runInvitation(argv, options = {}) {
 
     const url = new URL('/activate', origin)
     url.hash = 'token=' + rawToken
-    const mail = createMailerFn()
-
-    if (!mail) return { delivery: 'manual', url: url.href }
-
     try {
+      const mail = createMailerFn()
+      if (!mail) return { delivery: 'manual', url: url.href }
+
       await mail(email, 'Your Nexbridge HelpDesk invitation', 'Activate your account within 24 hours: ' + url.href)
       return { delivery: 'sent', url: null }
     } catch {
-      // SMTP timeouts can be ambiguous: do not revoke a token that may already have been delivered.
+      // Transport setup failures and SMTP timeouts can be ambiguous; keep the committed token valid.
       return { delivery: 'failed', url: url.href }
     }
   } finally {
