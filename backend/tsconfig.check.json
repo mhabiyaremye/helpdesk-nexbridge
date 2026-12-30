@@ -12,6 +12,7 @@
     "src/auth.js",
     "src/accounts.js",
     "src/tickets.js",
+    "src/invite.js",
     "src/server.js",
     "src/types/pg.d.ts",
     "src/types/express.d.ts"

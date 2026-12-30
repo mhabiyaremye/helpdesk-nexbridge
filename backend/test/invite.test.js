@@ -1,0 +1,254 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { PGlite } = require('@electric-sql/pglite')
+const { migrate } = require('../src/db')
+const { hashToken } = require('../src/security')
+const { runInvitation, validateAppOrigin, validateInviteArguments } = require('../src/invite')
+
+function poolAdapter(pglite, { failTokenInsert = false } = {}) {
+  const query = async (sql, params = []) => {
+    if (failTokenInsert && sql.startsWith('INSERT INTO account_tokens')) {
+      throw new Error('simulated token persistence failure')
+    }
+    if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [], rowCount: 1 }
+    if (!params.length && (sql.includes('CREATE TABLE users (') || sql.startsWith('ALTER TABLE users ADD COLUMN account_state'))) {
+      await pglite.exec(sql)
+      return { rows: [], rowCount: 0 }
+    }
+    const result = await pglite.query(sql, params)
+    return { rows: result.rows, rowCount: result.rows.length || result.affectedRows || 0 }
+  }
+
+  return {
+    query,
+    connect: async () => ({ query, release() {} }),
+    end: async () => {},
+  }
+}
+
+async function createDatabase(options) {
+  const pglite = new PGlite()
+  const pool = poolAdapter(pglite, options)
+  await migrate(pool)
+  return { pglite, pool }
+}
+
+const validArgs = ['employee', '  NEW.USER@example.test ', ' New Employee ']
+const env = { APP_ORIGIN: 'https://helpdesk.example.test' }
+
+test('invitation arguments normalize email and reject invalid roles, email and names', () => {
+  assert.deepEqual(validateInviteArguments(validArgs), {
+    role: 'employee',
+    email: 'new.user@example.test',
+    name: 'New Employee',
+  })
+
+  for (const args of [
+    ['administrator', 'new@example.test', 'New Employee'],
+    ['employee', 'not-an-email', 'New Employee'],
+    ['employee', 'new@example.test', ' '],
+    ['employee', 'new@example.test', 'x'.repeat(101)],
+    ['employee', undefined, 'New Employee'],
+  ]) {
+    assert.throws(() => validateInviteArguments(args), /Usage:/)
+  }
+})
+
+test('APP_ORIGIN accepts only exact HTTP(S) origins', () => {
+  assert.equal(validateAppOrigin('https://helpdesk.example.test'), 'https://helpdesk.example.test')
+  assert.equal(validateAppOrigin('http://localhost:5173'), 'http://localhost:5173')
+
+  for (const value of [
+    undefined,
+    '',
+    'ftp://helpdesk.example.test',
+    'https://helpdesk.example.test/',
+    'https://helpdesk.example.test/app',
+    'https://helpdesk.example.test?next=/',
+    'https://helpdesk.example.test#fragment',
+    'https://user:pass@helpdesk.example.test',
+    'not a URL',
+  ]) {
+    assert.throws(() => validateAppOrigin(value), /APP_ORIGIN/)
+  }
+})
+
+test('invalid origin is rejected before the database pool is created', async () => {
+  let poolCreated = false
+  await assert.rejects(
+    runInvitation(validArgs, {
+      env: { APP_ORIGIN: 'https://helpdesk.example.test/path' },
+      createPoolFn: () => { poolCreated = true; throw new Error('should not create pool') },
+    }),
+    /APP_ORIGIN/,
+  )
+  assert.equal(poolCreated, false)
+})
+
+test('successful invitation stores only a token hash and sends a 24-hour activation link', async () => {
+  const { pglite, pool } = await createDatabase()
+  const sent = []
+  try {
+    const result = await runInvitation(validArgs, {
+      env,
+      createPoolFn: () => pool,
+      createMailerFn: () => async (...args) => { sent.push(args) },
+    })
+
+    assert.equal(result.delivery, 'sent')
+    assert.equal(result.url, null)
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0][0], 'new.user@example.test')
+    assert.equal(sent[0][1], 'Your Nexbridge HelpDesk invitation')
+
+    const user = await pglite.query('SELECT id,name,email,role FROM users')
+    assert.deepEqual(user.rows[0], {
+      id: 1,
+      name: 'New Employee',
+      email: 'new.user@example.test',
+      role: 'employee',
+    })
+
+    const stored = await pglite.query("SELECT token_hash,purpose,expires_at > now() AS valid FROM account_tokens WHERE user_id=$1", [user.rows[0].id])
+    const rawToken = new URLSearchParams(new URL(sent[0][2].split(' ').at(-1)).hash.slice(1)).get('token')
+    assert.ok(rawToken)
+    assert.equal(stored.rows.length, 1)
+    assert.equal(stored.rows[0].token_hash, hashToken(rawToken))
+    assert.notEqual(stored.rows[0].token_hash, rawToken)
+    assert.equal(stored.rows[0].purpose, 'invite')
+    assert.equal(stored.rows[0].valid, true)
+  } finally {
+    await pglite.close()
+  }
+})
+
+test('SMTP failure preserves the committed invitation and returns a secure fallback link', async () => {
+  const { pglite, pool } = await createDatabase()
+  try {
+    const result = await runInvitation(validArgs, {
+      env,
+      createPoolFn: () => pool,
+      createMailerFn: () => async () => { throw new Error('SMTP unavailable') },
+    })
+
+    assert.equal(result.delivery, 'failed')
+    assert.ok(result.url.startsWith('https://helpdesk.example.test/activate#token='))
+    const rawToken = new URLSearchParams(new URL(result.url).hash.slice(1)).get('token')
+    const stored = await pglite.query('SELECT token_hash FROM account_tokens')
+    assert.equal(stored.rows.length, 1)
+    assert.equal(stored.rows[0].token_hash, hashToken(rawToken))
+    assert.notEqual(stored.rows[0].token_hash, rawToken)
+  } finally {
+    await pglite.close()
+  }
+})
+
+
+test('SMTP transport setup failure also returns the committed invitation link', async () => {
+  const { pglite, pool } = await createDatabase()
+  try {
+    const result = await runInvitation(validArgs, {
+      env,
+      createPoolFn: () => pool,
+      createMailerFn: () => { throw new Error('invalid SMTP configuration') },
+    })
+    assert.equal(result.delivery, 'failed')
+    assert.ok(result.url.startsWith('https://helpdesk.example.test/activate#token='))
+    const stored = await pglite.query('SELECT token_hash FROM account_tokens')
+    const rawToken = new URLSearchParams(new URL(result.url).hash.slice(1)).get('token')
+    assert.equal(stored.rows[0].token_hash, hashToken(rawToken))
+  } finally {
+    await pglite.close()
+  }
+})
+
+test('missing mail configuration returns the invitation link for private manual delivery', async () => {
+  const { pglite, pool } = await createDatabase()
+  try {
+    const result = await runInvitation(validArgs, {
+      env,
+      createPoolFn: () => pool,
+      createMailerFn: () => null,
+    })
+    assert.equal(result.delivery, 'manual')
+    assert.ok(result.url.startsWith('https://helpdesk.example.test/activate#token='))
+  } finally {
+    await pglite.close()
+  }
+})
+
+test('reissuing an invitation replaces the prior token without leaving multiple active links', async () => {
+  const { pglite, pool } = await createDatabase()
+  const delivered = []
+  try {
+    const options = {
+      env,
+      createPoolFn: () => pool,
+      createMailerFn: () => async (_to, _subject, body) => { delivered.push(body) },
+    }
+    await runInvitation(validArgs, options)
+    await runInvitation(validArgs, options)
+
+    const rows = await pglite.query("SELECT token_hash FROM account_tokens WHERE purpose='invite'")
+    assert.equal(rows.rows.length, 1)
+    const firstToken = new URLSearchParams(new URL(delivered[0].split(' ').at(-1)).hash.slice(1)).get('token')
+    const secondToken = new URLSearchParams(new URL(delivered[1].split(' ').at(-1)).hash.slice(1)).get('token')
+    assert.notEqual(firstToken, secondToken)
+    assert.equal(rows.rows[0].token_hash, hashToken(secondToken))
+  } finally {
+    await pglite.close()
+  }
+})
+
+test('ineligible existing account is not changed', async () => {
+  const { pglite, pool } = await createDatabase()
+  try {
+    await pglite.query(
+      "INSERT INTO users(name,email,role,password_hash) VALUES ('Existing User','new.user@example.test','employee','already-set')",
+    )
+    await assert.rejects(
+      runInvitation(validArgs, {
+        env,
+        createPoolFn: () => pool,
+        createMailerFn: () => null,
+      }),
+      /Account already active/,
+    )
+    const rows = await pglite.query("SELECT token_hash FROM account_tokens")
+    assert.equal(rows.rows.length, 0)
+    const user = await pglite.query("SELECT password_hash FROM users WHERE email='new.user@example.test'")
+    assert.equal(user.rows[0].password_hash, 'already-set')
+  } finally {
+    await pglite.close()
+  }
+})
+
+test('token persistence failure rolls back the newly inserted account', async () => {
+  const pglite = new PGlite()
+  const pool = poolAdapter(pglite, { failTokenInsert: true })
+  await migrate(pool)
+  try {
+    await assert.rejects(
+      runInvitation(validArgs, {
+        env,
+        createPoolFn: () => pool,
+        createMailerFn: () => null,
+      }),
+      /simulated token persistence failure/,
+    )
+    const users = await pglite.query("SELECT id FROM users WHERE email='new.user@example.test'")
+    assert.equal(users.rows.length, 0)
+  } finally {
+    await pglite.close()
+  }
+})
+
+test('missing database configuration fails without exposing invitation material', async () => {
+  await assert.rejects(
+    runInvitation(validArgs, {
+      env,
+      createPoolFn: () => { throw new Error('DATABASE_URL is required.') },
+    }),
+    /DATABASE_URL is required/,
+  )
+})
