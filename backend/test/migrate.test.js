@@ -1,0 +1,160 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+const { PGlite } = require('@electric-sql/pglite')
+const { Pool } = require('pg')
+const { migrate, orderMigrations, migrationChecksum } = require('../src/db')
+
+async function temporaryMigrations(files) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'helpdesk-migrations-'))
+  for (const [name, sql] of Object.entries(files)) {
+    await writeFile(path.join(dir, name), sql, 'utf8')
+  }
+  return dir
+}
+
+async function pglitePool() {
+  const database = new PGlite()
+  const query = async (sql, params = []) => {
+    if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [], rowCount: 1 }
+    if (params.length) {
+      const result = await database.query(sql, params)
+      return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length }
+    }
+    const results = await database.exec(sql)
+    const result = results.at(-1)
+    return { rows: result?.rows || [], rowCount: result?.affectedRows ?? 0 }
+  }
+  return {
+    database,
+    pool: {
+      query,
+      connect: async () => ({ query, release() {} }),
+    },
+  }
+}
+
+test('migration versions sort numerically and duplicate or invalid versions are rejected', () => {
+  assert.deepEqual(orderMigrations(['10_second.sql', '2_first.sql']).map(item => item.name), [
+    '2_first.sql',
+    '10_second.sql',
+  ])
+  assert.throws(() => orderMigrations(['001_first.sql', '1_duplicate.sql']), /Duplicate migration version/)
+  assert.throws(() => orderMigrations(['latest.sql']), /Invalid migration filename/)
+  assert.throws(() => orderMigrations(['0_initial.sql']), /Invalid migration version/)
+})
+
+test('migrations apply in numeric order, persist checksums, and are repeatable', async () => {
+  const dir = await temporaryMigrations({
+    '10_second.sql': "INSERT INTO migration_order(version) VALUES ('10');",
+    '2_first.sql': "CREATE TABLE migration_order (id integer GENERATED ALWAYS AS IDENTITY, version text NOT NULL); INSERT INTO migration_order(version) VALUES ('2');",
+  })
+  const { database, pool } = await pglitePool()
+  try {
+    await migrate(pool, { migrationsDir: dir })
+    await migrate(pool, { migrationsDir: dir })
+    const rows = (await database.query('SELECT version FROM migration_order ORDER BY id')).rows
+    assert.deepEqual(rows.map(row => row.version), ['2', '10'])
+    const applied = (await database.query('SELECT name, checksum FROM schema_migrations ORDER BY name')).rows
+    assert.equal(applied.length, 2)
+    assert.equal(applied.find(row => row.name === '2_first.sql').checksum, migrationChecksum("CREATE TABLE migration_order (id integer GENERATED ALWAYS AS IDENTITY, version text NOT NULL); INSERT INTO migration_order(version) VALUES ('2');"))
+  } finally {
+    await database.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('changed applied migration is rejected before further SQL is applied', async () => {
+  const dir = await temporaryMigrations({ '001_initial.sql': 'CREATE TABLE stable_table (id integer PRIMARY KEY);' })
+  const { database, pool } = await pglitePool()
+  try {
+    await migrate(pool, { migrationsDir: dir })
+    await writeFile(path.join(dir, '001_initial.sql'), 'CREATE TABLE changed_table (id integer PRIMARY KEY);')
+    await assert.rejects(migrate(pool, { migrationsDir: dir }), /Applied migration checksum mismatch: 001_initial.sql/)
+    const tables = (await database.query("SELECT table_name FROM information_schema.tables WHERE table_schema='public'")).rows
+    assert.ok(tables.some(row => row.table_name === 'stable_table'))
+    assert.ok(!tables.some(row => row.table_name === 'changed_table'))
+  } finally {
+    await database.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a migration recorded in the database but missing from disk is rejected', async () => {
+  const dir = await temporaryMigrations({ '001_initial.sql': 'CREATE TABLE retained_table (id integer PRIMARY KEY);' })
+  const { database, pool } = await pglitePool()
+  try {
+    await migrate(pool, { migrationsDir: dir })
+    await rm(path.join(dir, '001_initial.sql'))
+    await assert.rejects(migrate(pool, { migrationsDir: dir }), /Applied migration is missing from repository: 001_initial.sql/)
+  } finally {
+    await database.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed migration rolls back earlier DDL and migration records in the same batch', async () => {
+  const dir = await temporaryMigrations({
+    '001_create.sql': 'CREATE TABLE should_rollback (id integer PRIMARY KEY);',
+    '002_fail.sql': 'THIS IS NOT VALID SQL;',
+  })
+  const { database, pool } = await pglitePool()
+  try {
+    await assert.rejects(migrate(pool, { migrationsDir: dir }), /Migration 002_fail.sql failed \(database code: unknown\)/)
+    const tables = (await database.query("SELECT table_name FROM information_schema.tables WHERE table_schema='public'")).rows
+    assert.ok(!tables.some(row => row.table_name === 'should_rollback'))
+    assert.ok(!tables.some(row => row.table_name === 'schema_migrations'))
+  } finally {
+    await database.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('legacy migration records receive a one-time checksum baseline', async () => {
+  const sql = 'CREATE TABLE legacy_table (id integer PRIMARY KEY);'
+  const dir = await temporaryMigrations({ '001_legacy.sql': sql })
+  const { database, pool } = await pglitePool()
+  try {
+    await database.exec("CREATE TABLE schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now()); INSERT INTO schema_migrations(name) VALUES ('001_legacy.sql'); CREATE TABLE legacy_table (id integer PRIMARY KEY);")
+    await migrate(pool, { migrationsDir: dir })
+    const row = (await database.query("SELECT checksum FROM schema_migrations WHERE name='001_legacy.sql'")).rows[0]
+    assert.equal(row.checksum, migrationChecksum(sql))
+  } finally {
+    await database.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('concurrent PostgreSQL migration attempts serialize and apply each migration once', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const dir = await temporaryMigrations({
+    '001_concurrent.sql': 'CREATE TABLE concurrent_marker (id integer PRIMARY KEY);',
+  })
+  const admin = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const schema = 'migration_test_' + randomUUID().replaceAll('-', '')
+  await admin.query('CREATE SCHEMA "' + schema + '"')
+  const pool = {
+    query: (...args) => admin.query(...args),
+    connect: async () => {
+      const client = await admin.connect()
+      await client.query('SET search_path TO "' + schema + '"')
+      return { query: (sql, params) => client.query(sql, params), release: () => client.release() }
+    },
+  }
+  try {
+    await Promise.all([
+      migrate(pool, { migrationsDir: dir }),
+      migrate(pool, { migrationsDir: dir }),
+    ])
+    const result = await admin.query('SELECT name, checksum FROM "' + schema + '".schema_migrations')
+    assert.equal(result.rowCount, 1)
+    assert.equal(result.rows[0].name, '001_concurrent.sql')
+    assert.equal(result.rows[0].checksum, migrationChecksum('CREATE TABLE concurrent_marker (id integer PRIMARY KEY);'))
+  } finally {
+    await admin.query('DROP SCHEMA "' + schema + '" CASCADE')
+    await admin.end()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
