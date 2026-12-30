@@ -6,7 +6,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { PGlite } = require('@electric-sql/pglite')
 const { Pool } = require('pg')
-const { migrate, orderMigrations, migrationChecksum, transaction } = require('../src/db')
+const { migrate, orderMigrations, migrationChecksum, transaction, verifyRuntimeRole } = require('../src/db')
 
 async function temporaryMigrations(files) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'helpdesk-migrations-'))
@@ -36,6 +36,47 @@ async function pglitePool() {
     },
   }
 }
+
+test('runtime role verification accepts the exact authenticated PostgreSQL role', async () => {
+  let queried = false
+  await verifyRuntimeRole({
+    query: async sql => {
+      queried = true
+      assert.equal(sql, 'SELECT current_user AS role')
+      return { rows: [{ role: 'helpdesk_app' }], rowCount: 1 }
+    },
+  }, 'helpdesk_app')
+  assert.equal(queried, true)
+})
+
+test('runtime role verification rejects a connection authenticated as another role', async () => {
+  await assert.rejects(
+    verifyRuntimeRole({
+      query: async () => ({ rows: [{ role: 'neondb_owner' }], rowCount: 1 }),
+    }, 'helpdesk_app'),
+    /Runtime database role mismatch/
+  )
+})
+
+test('production runtime startup requires APP_DB_ROLE before checking the connection', async () => {
+  const previousNodeEnv = process.env.NODE_ENV
+  const previousAppDbRole = process.env.APP_DB_ROLE
+  process.env.NODE_ENV = 'production'
+  delete process.env.APP_DB_ROLE
+  try {
+    await assert.rejects(
+      verifyRuntimeRole({
+        query: async () => { throw new Error('The database should not be queried.') },
+      }),
+      /APP_DB_ROLE is required in production/
+    )
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = previousNodeEnv
+    if (previousAppDbRole === undefined) delete process.env.APP_DB_ROLE
+    else process.env.APP_DB_ROLE = previousAppDbRole
+  }
+})
 
 test('transaction preserves the primary failure if rollback also fails', async () => {
   const primary = new Error('primary operation failed')

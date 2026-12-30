@@ -2,7 +2,7 @@ require('dotenv').config()
 const express=require('express')
 const path=require('node:path')
 const fs=require('node:fs')
-const { createPool, createMigrationPool, migrate }=require('./db')
+const { createPool, createMigrationPool, migrate, verifyRuntimeRole }=require('./db')
 const { authRoutes, error, limit }=require('./auth')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
@@ -75,6 +75,7 @@ async function start() {
   }
   const pool=/** @type {ClosableDatabasePool} */ (createPool())
   try {
+    await verifyRuntimeRole(pool)
     const secure=process.env.NODE_ENV==='production'
     const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure})
     const server=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('HelpDesk API listening.'))

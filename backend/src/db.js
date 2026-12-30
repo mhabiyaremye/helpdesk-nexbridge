@@ -36,6 +36,26 @@ function createPool(connectionString = process.env.DATABASE_URL) {
 }
 
 /**
+ * Verify that the runtime connection authenticated as the configured application role.
+ * @param {DatabasePool} pool
+ * @param {string | undefined} expectedRole
+ * @returns {Promise<void>}
+ */
+async function verifyRuntimeRole(pool, expectedRole = process.env.APP_DB_ROLE) {
+  if (!expectedRole) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('APP_DB_ROLE is required in production.')
+    }
+    return
+  }
+
+  const result = await pool.query('SELECT current_user AS role')
+  if (result.rows[0]?.role !== expectedRole) {
+    throw new Error('Runtime database role mismatch: DATABASE_URL must authenticate as APP_DB_ROLE.')
+  }
+}
+
+/**
  * Use a dedicated migration role in production. Local development may reuse DATABASE_URL.
  * @returns {ClosableDatabasePool}
  */
@@ -181,4 +201,4 @@ async function migrate(pool, options = {}) {
   })
 }
 
-module.exports = { createPool, createMigrationPool, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }
+module.exports = { createPool, createMigrationPool, verifyRuntimeRole, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }
