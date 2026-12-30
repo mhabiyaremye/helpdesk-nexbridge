@@ -12,7 +12,7 @@
     "src/auth.js",
     "src/accounts.js",
     "src/tickets.js",
-    "src/invite.js",
+    "src/invite.ts",
     "src/account.js",
     "src/migrate.js",
     "src/server.js",
