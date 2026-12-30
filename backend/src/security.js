@@ -1,6 +1,4 @@
 const { randomBytes, createHash, scrypt, timingSafeEqual } = require('node:crypto')
-const { promisify } = require('node:util')
-const derive = promisify(scrypt)
 const options = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
 const SESSION_HOURS = 12
 const COOKIE = 'hd_session'
@@ -14,6 +12,22 @@ const validToken = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.t
 const validEmail = value => typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
 /** @param {unknown} value @returns {value is string} */
 const validPassword = value => typeof value === 'string' && value.length >= 12 && value.length <= 128
+
+/**
+ * @param {string} password
+ * @param {string} salt
+ * @param {number} keyLength
+ * @param {import('node:crypto').ScryptOptions} scryptOptions
+ * @returns {Promise<Buffer>}
+ */
+function derive(password, salt, keyLength, scryptOptions) {
+  return new Promise((resolve, reject) => {
+    scrypt(password, salt, keyLength, scryptOptions, (error, derivedKey) => {
+      if (error) reject(error)
+      else resolve(derivedKey)
+    })
+  })
+}
 
 /** @param {string} password */
 async function hashPassword(password) {
