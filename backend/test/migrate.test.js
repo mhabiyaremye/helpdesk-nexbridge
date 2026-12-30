@@ -128,6 +128,31 @@ test('legacy migration records receive a one-time checksum baseline', async () =
   }
 })
 
+test('migration grants runtime data access and future-object defaults in PostgreSQL', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const admin = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const role = 'helpdesk_app_' + randomUUID().replaceAll('-', '')
+  try {
+    await admin.query('CREATE ROLE "' + role + '" NOLOGIN')
+    await migrate(admin, { appRole: role })
+    await admin.query('CREATE TABLE runtime_default_privilege_probe (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY)')
+    const privileges = await admin.query(
+      "SELECT has_schema_privilege($1, 'public', 'USAGE') AS schema_usage, has_table_privilege($1, 'public.users', 'SELECT,INSERT,UPDATE,DELETE') AS existing_table_access, has_table_privilege($1, 'public.runtime_default_privilege_probe', 'SELECT,INSERT,UPDATE,DELETE') AS future_table_access, has_sequence_privilege($1, 'public.runtime_default_privilege_probe_id_seq', 'USAGE') AS future_sequence_access",
+      [role],
+    )
+    assert.deepEqual(privileges.rows[0], {
+      schema_usage: true,
+      existing_table_access: true,
+      future_table_access: true,
+      future_sequence_access: true,
+    })
+  } finally {
+    await admin.query('DROP TABLE IF EXISTS runtime_default_privilege_probe')
+    await admin.query('DROP OWNED BY "' + role + '"').catch(() => {})
+    await admin.query('DROP ROLE IF EXISTS "' + role + '"')
+    await admin.end()
+  }
+})
+
 test('concurrent PostgreSQL migration attempts serialize and apply each migration once', { skip: !process.env.TEST_DATABASE_URL }, async () => {
   const dir = await temporaryMigrations({
     '001_concurrent.sql': 'CREATE TABLE concurrent_marker (id integer PRIMARY KEY);',
