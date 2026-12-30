@@ -71,7 +71,7 @@ function requireRole(role){return (req,res,next)=>/** @type {Express.User} */ (r
 function validImage(file) {
   const b=file.buffer
   return (file.mimetype==='image/png' && b.length>=24 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) ||
-    (file.mimetype==='image/jpeg' && b.length>=4 && b[0]===255&&b[1]===216&&b[2]===255&&b[3]===255&&b[b.length-2]===255&&b[b.length-1]===217) ||
+    (file.mimetype==='image/jpeg' && b.length>=4 && b[0]===255&&b[1]===216&&b[2]===255&&b[b.length-2]===255&&b[b.length-1]===217) ||
     (file.mimetype==='image/webp' && b.length>=16 && b.toString('ascii',0,4)==='RIFF' && b.toString('ascii',8,12)==='WEBP')
 }
 const upload=multer({storage:multer.memoryStorage(),limits:{files:3,fileSize:5*1024*1024,fields:5,fieldSize:16000,parts:8}}).array('files',3)
