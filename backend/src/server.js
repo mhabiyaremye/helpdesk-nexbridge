@@ -10,7 +10,7 @@ const { createMailer }=require('./mailer')
 
 /**
  * @typedef {import('./db').DatabasePool} DatabasePool
- * @typedef {import('./auth').Mailer} Mailer
+ * @typedef {(to: string, subject: string, text: string) => Promise<import('nodemailer').SentMessageInfo>} Mailer
  * @typedef {DatabasePool & { end: () => Promise<void> }} ClosableDatabasePool
  */
 
@@ -72,7 +72,7 @@ async function start() {
     const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure})
     const server=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('HelpDesk API listening.'))
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
-  } catch(err){await pool.end();throw err}
+  } catch(/** @type {Error} */ err){await pool.end();throw err}
 }
 if(require.main===module) start().catch(err=>{console.error('Startup failed:',err.message);process.exitCode=1})
 module.exports={createApp}
