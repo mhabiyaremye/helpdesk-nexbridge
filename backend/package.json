@@ -7,13 +7,15 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "build": "tsc -p tsconfig.build.json",
     "migrate": "node src/migrate.js",
     "invite": "node src/invite.js",
     "test": "node --test test/*.test.js",
     "account": "node src/account.js",
     "typecheck": "tsc --noEmit",
     "check:syntax": "node --check src/account-lifecycle.js && node --check src/account.js && node --check src/accounts.js && node --check src/auth.js && node --check src/db.js && node --check src/invite.js && node --check src/mailer.js && node --check src/migrate.js && node --check src/security.js && node --check src/server.js && node --check src/tickets.js && node --check test/api.test.js",
-    "check": "npm run typecheck && npm run check:syntax && npm run lint",
+    "check:build": "npm run build && node -e \"require('./dist/server.js')\"",
+    "check": "npm run typecheck && npm run check:syntax && npm run lint && npm run check:build",
     "lint": "eslint ."
   },
   "dependencies": {
