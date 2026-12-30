@@ -4,6 +4,6 @@
     "checkJs": true,
     "noEmit": true
   },
-  "include": ["src/security.js"],
+  "include": ["src/security.js", "src/account-lifecycle.js"],
   "exclude": ["node_modules", "dist"]
 }
