@@ -1,9 +1,9 @@
 const { token, hashToken } = require('./security')
 
 /**
- * Minimal database contract used by account lifecycle helpers.
+ * Generic database query contract shared with the application database client.
  * @typedef {object} LifecycleDatabase
- * @property {(sql: string, params?: unknown[]) => Promise<{ rows: Array<{ expires_at: Date | string }>, rowCount: number | null }>} query
+ * @property {(sql: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>>, rowCount: number | null }>} query
  */
 
 /**
@@ -47,7 +47,8 @@ async function issueLink(db, userId, purpose, origin) {
   const url = new URL(purpose === 'invite' ? '/activate' : '/reset-password', origin)
   url.hash = 'token=' + raw
 
-  return { url: url.href, expiresAt: result.rows[0].expires_at }
+  const row = /** @type {{ expires_at: Date | string }} */ (result.rows[0])
+  return { url: url.href, expiresAt: row.expires_at }
 }
 
 module.exports = { audit, issueLink }
