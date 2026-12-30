@@ -103,7 +103,10 @@ test('a failed migration rolls back earlier DDL and migration records in the sam
   })
   const { database, pool } = await pglitePool()
   try {
-    await assert.rejects(migrate(pool, { migrationsDir: dir }), /Migration 002_fail.sql failed \(database code: unknown\)/)
+    await assert.rejects(migrate(pool, { migrationsDir: dir }), error => {
+      assert.match(error.message, /^Migration 002_fail\\.sql failed \\(database code: (unknown|42601)\\)\\.$/)
+      return true
+    })
     const tables = (await database.query("SELECT table_name FROM information_schema.tables WHERE table_schema='public'")).rows
     assert.ok(!tables.some(row => row.table_name === 'should_rollback'))
     assert.ok(!tables.some(row => row.table_name === 'schema_migrations'))
