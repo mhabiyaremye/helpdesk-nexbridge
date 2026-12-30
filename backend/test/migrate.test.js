@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises')
+const { mkdtemp, writeFile, rm } = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
