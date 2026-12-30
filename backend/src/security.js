@@ -52,7 +52,11 @@ function cookieValue(req) {
   return match ? match.slice(COOKIE.length + 1) : ''
 }
 
-/** @param {boolean} secure */
+/**
+ * Build the session cookie options used by Express.
+ * @param {boolean} secure
+ * @returns {import('express').CookieOptions}
+ */
 function cookieOptions(secure) { return { httpOnly: true, secure, sameSite: 'lax', path: '/' } }
 
 /**
