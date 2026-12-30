@@ -104,7 +104,7 @@ test('a failed migration rolls back earlier DDL and migration records in the sam
   const { database, pool } = await pglitePool()
   try {
     await assert.rejects(migrate(pool, { migrationsDir: dir }), error => {
-      assert.match(error.message, /^Migration 002_fail\\.sql failed \\(database code: (unknown|42601)\\)\\.$/)
+      assert.ok(error.message === 'Migration 002_fail.sql failed (database code: unknown).' || error.message === 'Migration 002_fail.sql failed (database code: 42601).')
       return true
     })
     const tables = (await database.query("SELECT table_name FROM information_schema.tables WHERE table_schema='public'")).rows
