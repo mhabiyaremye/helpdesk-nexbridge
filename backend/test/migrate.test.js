@@ -6,7 +6,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { PGlite } = require('@electric-sql/pglite')
 const { Pool } = require('pg')
-const { migrate, orderMigrations, migrationChecksum } = require('../src/db')
+const { migrate, orderMigrations, migrationChecksum, transaction } = require('../src/db')
 
 async function temporaryMigrations(files) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'helpdesk-migrations-'))
@@ -36,6 +36,27 @@ async function pglitePool() {
     },
   }
 }
+
+test('transaction preserves the primary failure if rollback also fails', async () => {
+  const primary = new Error('primary operation failed')
+  const rollback = new Error('rollback failed')
+  let released = false
+  const pool = {
+    connect: async () => ({
+      query: async sql => {
+        if (sql === 'ROLLBACK') throw rollback
+        return { rows: [], rowCount: 0 }
+      },
+      release: () => { released = true },
+    }),
+  }
+  await assert.rejects(transaction(pool, async () => { throw primary }), error => {
+    assert.equal(error, primary)
+    assert.equal(error.rollbackError, rollback)
+    return true
+  })
+  assert.equal(released, true)
+})
 
 test('migration versions sort numerically and duplicate or invalid versions are rejected', () => {
   assert.deepEqual(orderMigrations(['10_second.sql', '2_first.sql']).map(item => item.name), [
