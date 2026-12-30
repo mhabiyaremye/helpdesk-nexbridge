@@ -10,6 +10,7 @@
     "src/db.js",
     "src/mailer.js",
     "src/auth.js",
+    "src/accounts.js",
     "src/tickets.js",
     "src/types/pg.d.ts",
     "src/types/express.d.ts"
