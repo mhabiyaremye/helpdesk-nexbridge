@@ -10,6 +10,7 @@ const priorities=['low','medium','high']
 /** @type {Record<string,string>} */
 const labels={open:'Open',in_progress:'In progress',resolved:'Resolved'}
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** @type {(alias: string) => string} */
 const userJson=alias=>`json_build_object('id',${alias}.id,'name',${alias}.name,'role',${alias}.role,'email',${alias}.email)`
 const basic=`SELECT t.id,t.title,t.description,t.category,t.device_type AS "deviceType",t.location,t.status,t.priority,t.resolution,t.created_at AS "createdAt",t.updated_at AS "updatedAt",${userJson('r')} AS reporter,CASE WHEN a.id IS NULL THEN NULL ELSE ${userJson('a')} END AS "assignedTo" FROM tickets t JOIN users r ON r.id=t.reporter_id LEFT JOIN users a ON a.id=t.assigned_to_id`
 
@@ -42,7 +43,7 @@ const basic=`SELECT t.id,t.title,t.description,t.category,t.device_type AS "devi
 
 /**
  * Parse a positive PostgreSQL integer ticket identifier.
- * @param {string} raw
+ * @param {string | string[]} raw
  * @returns {number}
  */
 function idValue(raw) { const id=Number(raw); if(!Number.isSafeInteger(id)||id<=0||id>2147483647) throw error(404,'Ticket not found.');return id }
