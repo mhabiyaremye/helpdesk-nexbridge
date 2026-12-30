@@ -1,6 +1,10 @@
 const { token, hashToken } = require('./security')
 
-/** @typedef {import('./db').DatabaseClient} LifecycleDatabase */
+/**
+ * Generic database query contract shared with the application database client.
+ * @typedef {object} LifecycleDatabase
+ * @property {(sql: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>>, rowCount: number | null }>} query
+ */
 
 /**
  * Record an account lifecycle event.
