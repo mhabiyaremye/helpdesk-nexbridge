@@ -49,13 +49,15 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
     app.use(express.static(directory,{index:false,dotfiles:'deny'}))
     app.get('/{*path}',(req,res)=>res.sendFile(path.join(directory,'index.html')))
   } else app.get('/',(req,res)=>res.send('HelpDesk Nexbridge API is running'))
-  app.use((err,req,res,next)=>{
+  /** @type {import('express').ErrorRequestHandler} */
+  const handleError=(err,req,res,next)=>{
     if(res.headersSent) return next(err)
     const uploadError=err.name==='MulterError'
     const status=uploadError?400:(Number.isInteger(err.status)&&err.status>=400&&err.status<=503?err.status:500)
     if(status>=500) console.error('Request failed:',err.code||err.name)
     res.status(status).json({error:uploadError?'Attachment limits exceeded (3 images, 5 MB each).':status===500||status===502?'Something went wrong. Try again or contact IT.':err.message})
-  })
+  }
+  app.use(handleError)
   return app
 }
 
@@ -72,7 +74,7 @@ async function start() {
     const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure})
     const server=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('HelpDesk API listening.'))
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
-  } catch(/** @type {Error} */ err){await pool.end();throw err}
+  } catch(err){await pool.end();throw err}
 }
 if(require.main===module) start().catch(err=>{console.error('Startup failed:',err.message);process.exitCode=1})
 module.exports={createApp}
