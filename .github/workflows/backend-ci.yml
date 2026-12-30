@@ -9,7 +9,7 @@ on:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
 permissions:
-  contents: write
+  contents: read
 jobs:
   checks:
     runs-on: ubuntu-latest
@@ -39,27 +39,6 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: backend/package-lock.json
-      - name: Generate lockfile with npm (temporary PR #10 step)
-        run: npm install --save-dev @types/express --package-lock-only --ignore-scripts --no-audit --no-fund
-      - name: Export generated dependency manifests (temporary PR #10 step)
-        uses: actions/upload-artifact@v4
-        with:
-          name: pr10-generated-dependency-manifests
-          path: |
-            backend/package.json
-            backend/package-lock.json
-      - name: Commit generated manifests to the PR branch (temporary PR #10 step)
-        working-directory: .
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add backend/package.json backend/package-lock.json
-          if git diff --cached --quiet; then
-            echo "No dependency manifest changes to commit."
-          else
-            git commit -m "chore(deps): add Express 5 type definitions"
-            git push origin HEAD:refs/heads/chore/typecheck-auth-module
-          fi
       - run: npm ci
       - run: npm run check
       - run: npm test
