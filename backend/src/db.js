@@ -43,6 +43,9 @@ function createMigrationPool() {
   const connectionString = process.env.MIGRATOR_DATABASE_URL ||
     (process.env.NODE_ENV === 'production' ? undefined : process.env.DATABASE_URL)
   if (!connectionString) throw new Error('MIGRATOR_DATABASE_URL is required in production.')
+  if (process.env.NODE_ENV === 'production' && !process.env.APP_DB_ROLE) {
+    throw new Error('APP_DB_ROLE is required in production.')
+  }
   return createPool(connectionString)
 }
 
@@ -100,6 +103,12 @@ function orderMigrations(filenames) {
   return migrations
 }
 
+/** @param {string} value */
+function quoteIdentifier(value) {
+  if (!value) throw new Error('APP_DB_ROLE must be a non-empty PostgreSQL role name.')
+  return '"' + value.replace(/"/g, '""') + '"'
+}
+
 /** @param {string} sql */
 function migrationChecksum(sql) {
   return createHash('sha256').update(sql, 'utf8').digest('hex')
@@ -108,10 +117,14 @@ function migrationChecksum(sql) {
 /**
  * Apply pending SQL migrations atomically while holding a transaction-scoped advisory lock.
  * @param {DatabasePool} pool
- * @param {{ migrationsDir?: string }} [options]
+ * @param {{ migrationsDir?: string, appRole?: string }} [options]
  * @returns {Promise<void>}
  */
 async function migrate(pool, options = {}) {
+  const appRole = options.appRole || process.env.APP_DB_ROLE
+  if (process.env.NODE_ENV === 'production' && !appRole) {
+    throw new Error('APP_DB_ROLE is required in production.')
+  }
   await transaction(pool, async db => {
     await db.query('SELECT pg_advisory_xact_lock(12732612)')
     await db.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
@@ -155,7 +168,16 @@ async function migrate(pool, options = {}) {
         throw failure
       }
     }
+
+    if (appRole) {
+      const role = quoteIdentifier(appRole)
+      await db.query('GRANT USAGE ON SCHEMA public TO ' + role)
+      await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + role)
+      await db.query('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ' + role)
+      await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ' + role)
+      await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ' + role)
+    }
   })
 }
 
-module.exports = { createPool, createMigrationPool, transaction, migrate, orderMigrations, migrationChecksum }
+module.exports = { createPool, createMigrationPool, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }
