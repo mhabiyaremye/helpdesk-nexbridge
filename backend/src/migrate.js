@@ -1,8 +1,27 @@
 require('dotenv').config()
-const { createPool, migrate } = require('./db')
-async function main() {
-  const pool = createPool()
-  try { await migrate(pool); console.log('Database migrations applied.') }
-  finally { await pool.end() }
+const { createMigrationPool, migrate } = require('./db')
+
+/**
+ * Apply migrations using the dedicated migration connection.
+ * @param {{ createPoolFn?: typeof createMigrationPool, log?: (message: string) => void }} [options]
+ * @returns {Promise<void>}
+ */
+async function main(options = {}) {
+  const pool = (options.createPoolFn || createMigrationPool)()
+  try {
+    await migrate(pool)
+    ;(options.log || console.log)('Database migrations applied.')
+  } finally {
+    await pool.end()
+  }
 }
-main().catch(() => { console.error('Migration failed. Check the database connection and migration logs.'); process.exitCode = 1 })
+
+if (require.main === module) {
+  main().catch(error => {
+    const message = error instanceof Error ? error.message : 'Unknown migration error.'
+    console.error('Migration failed:', message)
+    process.exitCode = 1
+  })
+}
+
+module.exports = { main }

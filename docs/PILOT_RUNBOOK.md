@@ -5,7 +5,7 @@ Developed by Habiyaremye Mustakim. Intended for a small, authorized internal IT 
 ## Local development
 
 1. Create a dedicated local PostgreSQL database (never use Fleet Master's database).
-2. Copy backend/.env.example to backend/.env and set DATABASE_URL and APP_ORIGIN=http://localhost:5173. Keep the real .env untracked.
+2. Copy backend/.env.example to backend/.env and set DATABASE_URL and APP_ORIGIN=http://localhost:5173. For local development, the migration command may reuse DATABASE_URL when MIGRATOR_DATABASE_URL is unset. Keep the real .env untracked.
 3. In backend, run npm ci, npm run migrate and npm run dev. The Express server uses port 3000.
 4. In frontend, run npm ci and npm run dev. Vite proxies /api to Express. Visit http://localhost:5173.
 5. From backend run the following with authorized email addresses and names, not passwords.
@@ -29,13 +29,13 @@ Disabling/enabling revokes outstanding sessions and links. When an employee sele
 
 ## Release preparation
 
-Use a dedicated database and same-origin HTTPS application. Server startup applies the versioned migrations; use a dedicated database role and TLS connection string. Configure environment variables directly in the hosting dashboard, never in source control. Build command from repository root:
+Use a dedicated database and same-origin HTTPS application. Server startup applies the versioned migrations through the dedicated migration role; the runtime role must not own the schema or have DDL privileges. Configure environment variables directly in the hosting dashboard, never in source control. Build command from repository root:
 
 ```bash
 npm ci --prefix frontend --include=dev && npm run build --prefix frontend && npm ci --prefix backend --omit=dev
 ```
 
-Start command: `npm start --prefix backend`. Set NODE_ENV=production, APP_ORIGIN to the deployed HTTPS origin (without trailing slash), DATABASE_URL to the dedicated database connection, and SMTP configuration only if an authorized reachable sender exists; common SMTP ports are blocked on Render Free, so an approved HTTPS email sender is the recommended later enhancement. Express serves both the frontend build and the API. Production cookies are Secure and HttpOnly. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
+Start command: `npm start --prefix backend`. Set NODE_ENV=production, APP_ORIGIN to the deployed HTTPS origin (without trailing slash), DATABASE_URL to a least-privilege runtime database role, and MIGRATOR_DATABASE_URL to a separate migration role with the required schema-change privileges. Set APP_DB_ROLE to the exact PostgreSQL role name used by DATABASE_URL. Production startup requires both MIGRATOR_DATABASE_URL and APP_DB_ROLE, applies migrations using the migration connection, grants the runtime role schema usage, DML access to existing tables, sequence access and matching default privileges for future tables/sequences, then opens the runtime connection. The migration role must own existing objects or have authority to grant these privileges. Never give the runtime role migration privileges. Configure both connection strings with TLS and store them only in the hosting dashboard. Set SMTP configuration only if an authorized reachable sender exists; common SMTP ports are blocked on Render Free, so an approved HTTPS email sender is the recommended later enhancement. Express serves both the frontend build and the API. Production cookies are Secure and HttpOnly. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
 
 ## Verification
 

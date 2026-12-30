@@ -14,6 +14,7 @@
     "src/tickets.js",
     "src/invite.js",
     "src/account.js",
+    "src/migrate.js",
     "src/server.js",
     "src/types/pg.d.ts",
     "src/types/express.d.ts"
