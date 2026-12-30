@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { PGlite } = require('@electric-sql/pglite')
 const { migrate } = require('../src/db')
 const { hashToken } = require('../src/security')
-const { runInvitation, validateAppOrigin, validateInviteArguments } = require('../src/invite')
+const { runInvitation, validateAppOrigin, validateInviteArguments } = require('../dist/invite.js')
 
 function poolAdapter(pglite, { failTokenInsert = false } = {}) {
   const query = async (sql, params = []) => {
