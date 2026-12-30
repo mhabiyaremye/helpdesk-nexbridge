@@ -143,6 +143,25 @@ test('SMTP failure preserves the committed invitation and returns a secure fallb
   }
 })
 
+
+test('SMTP transport setup failure also returns the committed invitation link', async () => {
+  const { pglite, pool } = await createDatabase()
+  try {
+    const result = await runInvitation(validArgs, {
+      env,
+      createPoolFn: () => pool,
+      createMailerFn: () => { throw new Error('invalid SMTP configuration') },
+    })
+    assert.equal(result.delivery, 'failed')
+    assert.ok(result.url.startsWith('https://helpdesk.example.test/activate#token='))
+    const stored = await pglite.query('SELECT token_hash FROM account_tokens')
+    const rawToken = new URLSearchParams(new URL(result.url).hash.slice(1)).get('token')
+    assert.equal(stored.rows[0].token_hash, hashToken(rawToken))
+  } finally {
+    await pglite.close()
+  }
+})
+
 test('missing mail configuration returns the invitation link for private manual delivery', async () => {
   const { pglite, pool } = await createDatabase()
   try {
