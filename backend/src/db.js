@@ -32,7 +32,7 @@ const { createHash } = require('node:crypto')
  */
 function createPool(connectionString = process.env.DATABASE_URL) {
   if (!connectionString) throw new Error('DATABASE_URL is required.')
-  return new Pool({ connectionString, max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 })
+  return /** @type {ClosableDatabasePool} */ (new Pool({ connectionString, max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 }))
 }
 
 /**
