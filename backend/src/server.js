@@ -7,6 +7,19 @@ const { authRoutes, error, limit }=require('./auth')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
 const { createMailer }=require('./mailer')
+
+/**
+ * @typedef {import('./db').DatabasePool} DatabasePool
+ * @typedef {import('./auth').Mailer} Mailer
+ * @typedef {DatabasePool & { end: () => Promise<void> }} ClosableDatabasePool
+ */
+
+/**
+ * Compose the Express application without opening a listener or owning the pool.
+ * @param {DatabasePool} pool
+ * @param {{ origin?: string, secure?: boolean, mail?: Mailer | null, serveFrontend?: boolean }} [options]
+ * @returns {import('express').Express}
+ */
 function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) {
   if(!origin || new URL(origin).origin!==origin) throw new Error('APP_ORIGIN must be an exact HTTP(S) origin.')
   if(secure && !origin.startsWith('https://')) throw new Error('Production requires an HTTPS APP_ORIGIN.')
@@ -45,8 +58,14 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
   })
   return app
 }
+
+/**
+ * Run migrations and start the production HTTP listener.
+ * The returned PostgreSQL pool is closable; test adapters are only passed to createApp.
+ * @returns {Promise<void>}
+ */
 async function start() {
-  const pool=createPool()
+  const pool=/** @type {ClosableDatabasePool} */ (createPool())
   try {
     await migrate(pool)
     const secure=process.env.NODE_ENV==='production'
