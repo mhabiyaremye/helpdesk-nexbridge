@@ -1,3 +1,7 @@
+const { Pool } = require('pg')
+const fs = require('node:fs/promises')
+const path = require('node:path')
+
 /**
  * The small query surface shared by node-postgres and the PGlite test adapter.
  *
@@ -24,7 +28,6 @@
  * @returns {DatabasePool}
  */
 function createPool() {
-  const { Pool } = require('pg')
   if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.')
   return new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 10000, idleTimeoutMillis: 30000 })
 }
@@ -51,8 +54,6 @@ async function transaction(pool, fn) {
  * @returns {Promise<void>}
  */
 async function migrate(pool) {
-  const fs = require('node:fs/promises')
-  const path = require('node:path')
   await transaction(pool, async db => {
     await db.query('SELECT pg_advisory_xact_lock(12732612)')
     await db.query('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())')
