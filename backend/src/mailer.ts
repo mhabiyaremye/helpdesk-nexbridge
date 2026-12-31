@@ -27,7 +27,7 @@ interface SmtpTransport {
 
 type CreateTransport = (options: SmtpTransportOptions) => SmtpTransport
 
-export type Mailer = (
+type Mailer = (
   to: string,
   subject: string,
   text: string,
@@ -41,7 +41,7 @@ const nodemailer = require('nodemailer') as {
  * Create the optional SMTP mailer.
  * SMTP remains disabled unless both SMTP_HOST and SMTP_FROM are configured.
  */
-export function createMailer(
+function createMailer(
   env: NodeJS.ProcessEnv = process.env,
   createTransport: CreateTransport = nodemailer.createTransport,
 ): Mailer | null {
@@ -64,3 +64,5 @@ export function createMailer(
     return transport.sendMail({ from, to, subject, text })
   }
 }
+
+module.exports = { createMailer }
