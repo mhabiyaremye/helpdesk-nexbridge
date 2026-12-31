@@ -30,7 +30,7 @@ async function createDatabase(options) {
   const pglite = new PGlite()
   const pool = poolAdapter(pglite, options)
   await migrate(pool)
-  await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Technician','it@example.test','technician','password-hash')")
+  await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Administrator','it@example.test','administrator','password-hash')")
   return { pglite, pool }
 }
 
