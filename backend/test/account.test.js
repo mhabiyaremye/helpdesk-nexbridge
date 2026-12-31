@@ -17,7 +17,9 @@ function poolAdapter(pglite, { failTokenInsert = false } = {}) {
     if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [], rowCount: 1 }
     if (!params.length && (
       sql.includes('CREATE TABLE users (') ||
-      sql.startsWith('ALTER TABLE users ADD COLUMN account_state')
+      sql.startsWith('ALTER TABLE users ADD COLUMN account_state') ||
+      sql.startsWith('ALTER TABLE users DROP CONSTRAINT users_role_check') ||
+      sql.startsWith('CREATE FUNCTION protect_last_active_administrator')
     )) {
       await pglite.exec(sql)
       return { rows: [], rowCount: 0 }
@@ -40,6 +42,7 @@ async function createDatabase(options) {
   const pglite = new PGlite()
   const pool = poolAdapter(pglite, options)
   await migrate(pool)
+  await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Administrator','it@example.test','administrator','password-hash')")
   return { pglite, pool }
 }
 
@@ -57,7 +60,7 @@ async function insertUser(pglite, {
 }
 
 const validArgs = ['disable', ' EMPLOYEE@example.test ']
-const env = { APP_ORIGIN: 'https://helpdesk.example.test' }
+const env = { APP_ORIGIN: 'https://helpdesk.example.test', ACCOUNT_ACTOR_EMAIL: 'it@example.test', ACCOUNT_ACTION_REASON: 'Verified support request' }
 
 test('account arguments normalize email and reject invalid actions or addresses', () => {
   assert.deepEqual(validateAccountArguments(validArgs), {
@@ -276,6 +279,7 @@ test('recovery token persistence failure rolls back token replacement and reques
   const pool = poolAdapter(pglite, { failTokenInsert: true })
   await migrate(pool)
   try {
+    await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Administrator','it@example.test','administrator','password-hash')")
     const userId = await insertUser(pglite)
     await pglite.query(
       "INSERT INTO account_tokens(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,'reset',now()+interval '1 hour')",
@@ -316,7 +320,7 @@ test('unknown accounts are rejected without changing database records', async ()
       }),
       /Account not found/,
     )
-    assert.equal((await pglite.query('SELECT id FROM users')).rows.length, 0)
+    assert.equal((await pglite.query("SELECT id FROM users WHERE role='employee'")).rows.length, 0)
   } finally {
     await pglite.close()
   }

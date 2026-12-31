@@ -62,7 +62,7 @@ function text(value,min,max) { if(typeof value!=='string') return null;const s=v
  * @param {string} role
  * @returns {import('express').RequestHandler}
  */
-function requireRole(role){return (req,res,next)=>/** @type {Express.User} */ (req.user).role===role?next():next(error(403,'This action is not permitted for your role.'))}
+function requireRole(role){return (req,res,next)=>{const user=/** @type {Express.User} */ (req.user);const allowed=role==='technician'?(user.role==='technician'||user.role==='administrator'):user.role===role;return allowed?next():next(error(403,'This action is not permitted for your role.'))}}
 
 /**
  * Validate image signatures as well as the client-supplied MIME type.
@@ -83,7 +83,7 @@ const upload=multer({storage:multer.memoryStorage(),limits:{files:3,fileSize:5*1
  * @param {number} [start]
  * @returns {{clause:string,params:number[]}}
  */
-function scope(user,start=1){return user.role==='technician'?{clause:'TRUE',params:[]}:{clause:'t.reporter_id=$'+start,params:[user.id]}}
+function scope(user,start=1){return user.role!=='employee'?{clause:'TRUE',params:[]}:{clause:'t.reporter_id=$'+start,params:[user.id]}}
 
 /**
  * Load a ticket and its associated activity after the caller's visibility check.
@@ -133,7 +133,7 @@ async function notify(db,recipient,id,title,message){await db.query('INSERT INTO
  * @returns {Promise<void>}
  */
 async function notifyTechnicians(db,id,title,message) {
-  const recipients=(await db.query("SELECT id FROM users WHERE role='technician' AND active AND password_hash IS NOT NULL")).rows
+  const recipients=(await db.query("SELECT id FROM users WHERE role IN ('technician','administrator') AND active AND password_hash IS NOT NULL")).rows
   for(const person of recipients) await notify(db,/** @type {{id:number}} */ (person).id,id,title,message)
 }
 
@@ -145,7 +145,7 @@ async function notifyTechnicians(db,id,title,message) {
 function ticketRoutes(pool) {
   const router=express.Router()
   router.get('/technicians',requireRole('technician'),async(req,res)=>{
-    res.json((await pool.query("SELECT id,name,email,role FROM users WHERE role='technician' AND active AND password_hash IS NOT NULL ORDER BY name")).rows)
+    res.json((await pool.query("SELECT id,name,email,role FROM users WHERE role IN ('technician','administrator') AND active AND password_hash IS NOT NULL ORDER BY name")).rows)
   })
   router.get('/tickets',async(req,res)=>{
     const user=/** @type {Express.User} */ (req.user)
@@ -181,7 +181,7 @@ function ticketRoutes(pool) {
     const ticket=await transaction(pool,async db=>{
       const old=/** @type {TicketUpdateRow | undefined} */ ((await db.query('SELECT * FROM tickets WHERE id=$1 FOR UPDATE',[id])).rows[0])
       if(!old) throw error(404,'Ticket not found.')
-      const assignee=assignedToId===null?null:/** @type {{id:number,name:string}|undefined} */ ((await db.query("SELECT id,name FROM users WHERE id=$1 AND role='technician' AND active AND password_hash IS NOT NULL",[assignedToId])).rows[0])
+      const assignee=assignedToId===null?null:/** @type {{id:number,name:string}|undefined} */ ((await db.query("SELECT id,name FROM users WHERE id=$1 AND role IN ('technician','administrator') AND active AND password_hash IS NOT NULL",[assignedToId])).rows[0])
       if(assignedToId!==null&&!assignee) throw error(400,'Choose an active technician.')
       /** @type {Array<[string,string]>} */
       const changes=[]
@@ -212,7 +212,7 @@ function ticketRoutes(pool) {
       await db.query('UPDATE tickets SET updated_at=now() WHERE id=$1',[id])
       await activity(db,id,user,'comment','Added a ticket update.')
       const notice=user.name+' added an update to HD-'+id+'.'
-      if(user.role==='technician') await notify(db,old.reporter_id,id,'New ticket reply',notice)
+      if(user.role!=='employee') await notify(db,old.reporter_id,id,'New ticket reply',notice)
       else if(old.assigned_to_id) await notify(db,old.assigned_to_id,id,'New ticket reply',notice)
       else await notifyTechnicians(db,id,'New ticket reply',notice)
       return readTicket(db,user,id)

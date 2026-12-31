@@ -201,13 +201,14 @@ test('migration grants runtime data access and future-object defaults in Postgre
     await migrate(admin, { appRole: role })
     await admin.query('CREATE TABLE runtime_default_privilege_probe (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY)')
     const privileges = await admin.query(
-      "SELECT has_schema_privilege($1, 'public', 'USAGE') AS schema_usage, has_table_privilege($1, 'public.users', 'SELECT,INSERT,UPDATE,DELETE') AS existing_table_access, has_table_privilege($1, 'public.schema_migrations', 'SELECT') AS migration_ledger_access, has_table_privilege($1, 'public.runtime_default_privilege_probe', 'SELECT,INSERT,UPDATE,DELETE') AS future_table_access, has_sequence_privilege($1, 'public.runtime_default_privilege_probe_id_seq', 'USAGE') AS future_sequence_access",
+      "SELECT has_schema_privilege($1, 'public', 'USAGE') AS schema_usage, has_table_privilege($1, 'public.users', 'SELECT,INSERT,UPDATE,DELETE') AS existing_table_access, has_table_privilege($1, 'public.schema_migrations', 'SELECT') AS migration_ledger_access, has_table_privilege($1, 'public.account_activity', 'UPDATE,DELETE') AS audit_mutation_access, has_table_privilege($1, 'public.runtime_default_privilege_probe', 'SELECT,INSERT,UPDATE,DELETE') AS future_table_access, has_sequence_privilege($1, 'public.runtime_default_privilege_probe_id_seq', 'USAGE') AS future_sequence_access",
       [role],
     )
     assert.deepEqual(privileges.rows[0], {
       schema_usage: true,
       existing_table_access: true,
       migration_ledger_access: false,
+      audit_mutation_access: false,
       future_table_access: true,
       future_sequence_access: true,
     })

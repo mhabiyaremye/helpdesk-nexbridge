@@ -16,7 +16,7 @@ const statusLabels = { all: 'All tickets', active: 'Unresolved', open: 'Open', i
 export default function Tickets() {
   const user = useOutletContext<User>()
   const [params, setParams] = useSearchParams()
-  const technician = user.role === 'technician'
+  const technician = user.role !== 'employee'
   const search = params.get('q') ?? ''
   const status = valid(params.get('status'), statuses)
   const priority = valid(params.get('priority'), priorities)

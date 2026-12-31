@@ -9,6 +9,7 @@ import type { Ticket, User, TicketNotification, EmployeeAccount } from '@/types/
 
 const employee:User={id:1,name:'Alex Test',email:'employee@example.test',role:'employee'}
 const technician:User={id:2,name:'Jordan Test',email:'tech@example.test',role:'technician'}
+const administrator:User={id:3,name:'Morgan Admin',email:'admin@example.test',role:'administrator'}
 const credit='Habiyaremye Mustakim'
 const now='2026-12-26T12:00:00Z'
 function setup(initial='/login', existing:User|null=null) {
@@ -22,7 +23,7 @@ function setup(initial='/login', existing:User|null=null) {
     const body=typeof init?.body==='string'?JSON.parse(init.body):null
     const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}})
     if(path==='/api/auth/me')return account?json(account):json({error:'Sign in'},401)
-    if(path==='/api/auth/login'){account=body.email===technician.email?technician:employee;return json(account)}
+    if(path==='/api/auth/login'){account=body.email===technician.email?technician:body.email===administrator.email?administrator:employee;return json(account)}
     if(path==='/api/auth/logout'){account=null;return new Response(null,{status:204})}
     if(path==='/api/auth/forgot-password')return json({message:'If eligible, your recovery request was recorded. Contact IT.'},202)
     if(path==='/api/auth/register')return json({message:'If this address is eligible, IT will review the request.'},202)
@@ -128,8 +129,8 @@ describe('authenticated HelpDesk interface',()=>{
     const call=mock.mock.calls.find(c=>c[0]==='/api/auth/register')
     expect(JSON.parse(String(call?.[1]?.body))).toEqual({name:'Pilot employee',email:'pilot@example.test'})
   })
-  it('requires technician identity verification before generating a private activation link',async()=>{
-    const {user,mock}=setup('/accounts',technician)
+  it('requires administrator identity verification before generating a private activation link',async()=>{
+    const {user,mock}=setup('/accounts',administrator)
     expect(await screen.findByRole('heading',{name:'Employee accounts'})).toBeInTheDocument()
     await user.click(await screen.findByRole('button',{name:/Pending Test User/}))
     await user.selectOptions(screen.getByLabelText('Account action'),'approve')
@@ -140,6 +141,14 @@ describe('authenticated HelpDesk interface',()=>{
     expect(await screen.findByLabelText('Private activation or recovery link')).toHaveValue('https://example.test/activate#token=sample')
     expect(mock).toHaveBeenCalledWith('/api/accounts/5/action',expect.objectContaining({method:'POST'}))
     expect(screen.getByText(credit)).toBeInTheDocument()
+  })
+  it('technician cannot navigate to employee account administration or see privileged links',async()=>{
+    const {mock}=setup('/accounts',technician)
+    expect(await screen.findByRole('heading',{name:'Welcome, Jordan'})).toBeInTheDocument()
+    expect(screen.queryByRole('link',{name:'Employee accounts'})).not.toBeInTheDocument()
+    expect(screen.queryByRole('link',{name:'Audit report'})).not.toBeInTheDocument()
+    expect(mock.mock.calls.some(c=>c[0]==='/api/accounts')).toBe(false)
+    expect(mock.mock.calls.some(c=>c[0]==='/api/audit')).toBe(false)
   })
   it('employee cannot navigate to account administration directly',async()=>{
     const {mock}=setup('/accounts',employee)

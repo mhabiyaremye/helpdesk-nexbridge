@@ -11,7 +11,7 @@ function poolAdapter(pglite, { failTokenInsert = false } = {}) {
       throw new Error('simulated token persistence failure')
     }
     if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [], rowCount: 1 }
-    if (!params.length && (sql.includes('CREATE TABLE users (') || sql.startsWith('ALTER TABLE users ADD COLUMN account_state'))) {
+    if (!params.length && (sql.includes('CREATE TABLE users (') || sql.startsWith('ALTER TABLE users ADD COLUMN account_state') || sql.startsWith('ALTER TABLE users DROP CONSTRAINT users_role_check') || sql.startsWith('CREATE FUNCTION protect_last_active_administrator'))) {
       await pglite.exec(sql)
       return { rows: [], rowCount: 0 }
     }
@@ -30,11 +30,12 @@ async function createDatabase(options) {
   const pglite = new PGlite()
   const pool = poolAdapter(pglite, options)
   await migrate(pool)
+  await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Administrator','it@example.test','administrator','password-hash')")
   return { pglite, pool }
 }
 
 const validArgs = ['employee', '  NEW.USER@example.test ', ' New Employee ']
-const env = { APP_ORIGIN: 'https://helpdesk.example.test' }
+const env = { APP_ORIGIN: 'https://helpdesk.example.test', INVITE_ACTOR_EMAIL: 'it@example.test', INVITE_ACTION_REASON: 'Approved onboarding request' }
 
 test('invitation arguments normalize email and reject invalid roles, email and names', () => {
   assert.deepEqual(validateInviteArguments(validArgs), {
@@ -101,9 +102,9 @@ test('successful invitation stores only a token hash and sends a 24-hour activat
     assert.equal(sent[0][0], 'new.user@example.test')
     assert.equal(sent[0][1], 'Your Nexbridge HelpDesk invitation')
 
-    const user = await pglite.query('SELECT id,name,email,role FROM users')
+    const user = await pglite.query('SELECT id,name,email,role FROM users WHERE email=$1', ['new.user@example.test'])
     assert.deepEqual(user.rows[0], {
-      id: 1,
+      id: user.rows[0].id,
       name: 'New Employee',
       email: 'new.user@example.test',
       role: 'employee',
@@ -117,6 +118,11 @@ test('successful invitation stores only a token hash and sends a 24-hour activat
     assert.notEqual(stored.rows[0].token_hash, rawToken)
     assert.equal(stored.rows[0].purpose, 'invite')
     assert.equal(stored.rows[0].valid, true)
+    const event = (await pglite.query('SELECT actor_id,action,reason,details FROM account_activity WHERE user_id=$1', [user.rows[0].id])).rows[0]
+    assert.equal(event.actor_id, 1)
+    assert.equal(event.action, 'invited')
+    assert.equal(event.reason, 'Approved onboarding request')
+    assert.equal(event.details.email, 'new.user@example.test')
   } finally {
     await pglite.close()
   }
@@ -228,6 +234,7 @@ test('token persistence failure rolls back the newly inserted account', async ()
   const pool = poolAdapter(pglite, { failTokenInsert: true })
   await migrate(pool)
   try {
+    await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Administrator','it@example.test','administrator','password-hash')")
     await assert.rejects(
       runInvitation(validArgs, {
         env,
@@ -241,6 +248,54 @@ test('token persistence failure rolls back the newly inserted account', async ()
   } finally {
     await pglite.close()
   }
+})
+
+
+test('first IT invitation requires explicit bootstrap confirmation and is audited as a system event', async () => {
+  const pglite = new PGlite()
+  const pool = poolAdapter(pglite)
+  await migrate(pool)
+  try {
+    const result = await runInvitation(['technician','initial-it@example.test','Initial IT'], {
+      env: {
+        APP_ORIGIN: 'https://helpdesk.example.test',
+        INITIAL_IT_BOOTSTRAP_EMAIL: 'initial-it@example.test',
+        INITIAL_IT_BOOTSTRAP_CONFIRM: 'true',
+      },
+      createPoolFn: () => pool,
+      createMailerFn: () => null,
+    })
+    assert.equal(result.delivery, 'manual')
+    const user = (await pglite.query("SELECT id,role FROM users WHERE email='initial-it@example.test'")).rows[0]
+    assert.equal(user.role, 'technician')
+    const event = (await pglite.query('SELECT actor_id,action,reason FROM account_activity WHERE user_id=$1',[user.id])).rows[0]
+    assert.equal(event.actor_id, null)
+    assert.equal(event.action, 'invited')
+    assert.match(event.reason, /one-time bootstrap/)
+    await assert.rejects(runInvitation(['technician','second-it@example.test','Second IT'], {
+      env: {
+        APP_ORIGIN: 'https://helpdesk.example.test',
+        INITIAL_IT_BOOTSTRAP_EMAIL: 'second-it@example.test',
+        INITIAL_IT_BOOTSTRAP_CONFIRM: 'true',
+      },
+      createPoolFn: () => pool,
+      createMailerFn: () => null,
+    }), /no IT account exists/)
+    assert.equal((await pglite.query("SELECT id FROM users WHERE email='second-it@example.test'")).rows.length, 0)
+  } finally { await pglite.close() }
+})
+
+test('normal invitations cannot bypass IT actor attribution', async () => {
+  const { pglite, pool } = await createDatabase()
+  try {
+    let poolCreated = false
+    await assert.rejects(runInvitation(validArgs, {
+      env: { APP_ORIGIN: 'https://helpdesk.example.test' },
+      createPoolFn: () => { poolCreated = true; return pool },
+    }), /INVITE_ACTOR_EMAIL/)
+    assert.equal(poolCreated, false)
+    assert.equal((await pglite.query("SELECT id FROM users WHERE email='new.user@example.test'")).rows.length, 0)
+  } finally { await pglite.close() }
 })
 
 test('missing database configuration fails without exposing invitation material', async () => {

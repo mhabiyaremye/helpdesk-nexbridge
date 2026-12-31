@@ -1,4 +1,4 @@
-import type { User, Ticket, TicketUpdate, NewTicket, TicketNotification, EmployeeAccount, AccountAction, AccountActivity, AccountActionResult } from '@/types/domain'
+import type { User, Ticket, TicketUpdate, NewTicket, TicketNotification, EmployeeAccount, AccountAction, AccountActivity, AccountActionResult, AuditReport, ITMember, Role } from '@/types/domain'
 
 export class ApiError extends Error {
   status: number
@@ -51,5 +51,8 @@ export const markAllNotificationsRead = (_user: User) => { void _user; return re
 export const accountApi = {
   list: () => request<EmployeeAccount[]>('/accounts'),
   activity: (id:number) => request<AccountActivity[]>('/accounts/'+id+'/activity'),
-  action: (id:number,action:AccountAction,identityVerified:boolean) => request<AccountActionResult>('/accounts/'+id+'/action',json('POST',{action,identityVerified})),
+  action: (id:number,action:AccountAction,identityVerified:boolean,reason='') => request<AccountActionResult>('/accounts/'+id+'/action',json('POST',{action,identityVerified,reason})),
+  audit: (filters: URLSearchParams) => request<AuditReport>('/audit?'+filters.toString()),
+  itMembers: () => request<ITMember[]>('/it-members'),
+  setRole: (id:number,role:Exclude<Role,'employee'>,reason:string) => request<{message:string;member:{id:number;role:Exclude<Role,'employee'>}}>('/it-members/'+id+'/role',json('PATCH',{role,reason})),
 }
