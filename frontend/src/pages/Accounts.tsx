@@ -78,5 +78,5 @@ function AccountManager({ user }: {user: User}) {
 }
 export default function Accounts(){
   const user=useOutletContext<User>()
-  return user.role!=='employee'?<AccountManager user={user}/>:<Navigate to="/dashboard" replace/>
+  return user.role==='administrator'?<AccountManager user={user}/>:<Navigate to="/dashboard" replace/>
 }

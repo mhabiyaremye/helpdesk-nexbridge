@@ -21,7 +21,7 @@ export default function Workspace() {
     { to: '/tickets', label: technician ? 'All tickets' : 'My tickets', icon: Ticket },
     ...(!technician ? [{ to: '/tickets/new', label: 'New ticket', icon: PlusCircle }] : []),
     { to: '/notifications', label: 'Notifications', icon: Bell },
-    ...(technician ? [{ to: '/accounts', label: 'Employee accounts', icon: UsersRound }, { to: '/audit', label: 'Audit report', icon: History }] : []),
+    ...(administrator ? [{ to: '/accounts', label: 'Employee accounts', icon: UsersRound }, { to: '/audit', label: 'Audit report', icon: History }] : []),
     ...(administrator ? [{ to: '/it-members', label: 'IT team access', icon: ShieldCheck }] : []),
     { to: '/profile', label: 'My account', icon: UserRound },
   ]

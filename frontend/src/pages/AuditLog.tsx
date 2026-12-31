@@ -24,8 +24,8 @@ export default function AuditLog(){
   const filters=new URLSearchParams({limit:'50',offset:String(page*50)})
   if(search.trim())filters.set('q',search.trim())
   if(action!=='all')filters.set('action',action)
-  const query=useQuery({queryKey:['audit-report',user.id,search,action,page],queryFn:()=>accountApi.audit(filters),enabled:user.role!=='employee'})
-  if(user.role==='employee')return <Navigate to="/dashboard" replace/>
+  const query=useQuery({queryKey:['audit-report',user.id,search,action,page],queryFn:()=>accountApi.audit(filters),enabled:user.role==='administrator'})
+  if(user.role!=='administrator')return <Navigate to="/dashboard" replace/>
   const rows=query.data?.items??[]
   return <div className="space-y-5">
     <div className="page-intro"><div><p className="eyebrow">SECURITY & ACCOUNTABILITY</p><h1>IT activity report</h1><p>Trace account changes to the IT member who performed them, including reasons and timestamps.</p></div><History size={30} className="text-blue-600"/></div>
