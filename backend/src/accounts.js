@@ -157,8 +157,155 @@ function accountRoutes(pool, { origin }) {
     }
     /** @type {unknown[]} */ const values = []
     /** @type {string[]} */ const where = []
-    /** @param {unknown} value @returns {string} */
+    /**
+     * @param {unknown} value
+     * @returns {string}
+     */
     const add = value => { values.push(value); return '
+    if (req.query.action !== undefined) {
+      if (typeof req.query.action !== 'string' || !/^[a-z_]{2,50}$/.test(req.query.action)) throw error(400, 'Invalid audit action filter.')
+      where.push('a.action=' + add(req.query.action))
+    }
+    if (req.query.actorId !== undefined) {
+      const actorId = Number(req.query.actorId)
+      if (!Number.isSafeInteger(actorId) || actorId < 1) throw error(400, 'Invalid audit actor filter.')
+      where.push('a.actor_id=' + add(actorId))
+    }
+    if (req.query.from !== undefined) {
+      const from = Date.parse(String(req.query.from))
+      if (!Number.isFinite(from)) throw error(400, 'Invalid audit start date.')
+      where.push('a.created_at >= ' + add(new Date(from).toISOString()))
+    }
+    if (req.query.to !== undefined) {
+      const to = Date.parse(String(req.query.to))
+      if (!Number.isFinite(to)) throw error(400, 'Invalid audit end date.')
+      where.push('a.created_at <= ' + add(new Date(to).toISOString()))
+    }
+    if (req.query.q !== undefined) {
+      if (typeof req.query.q !== 'string' || req.query.q.trim().length > 100) throw error(400, 'Invalid audit search.')
+      const term = add('%' + req.query.q.trim() + '%')
+      where.push('(actor.name ILIKE ' + term + ' OR actor.email ILIKE ' + term + ' OR target.name ILIKE ' + term + ' OR target.email ILIKE ' + term + ')')
+    }
+    const filter = where.length ? 'WHERE ' + where.join(' AND ') : ''
+    const result = await pool.query(`SELECT a.id::text,a.action,a.reason,a.details,a.created_at AS "createdAt",
+      a.actor_id AS "actorId",actor.name AS "actorName",actor.email AS "actorEmail",
+      a.user_id AS "targetId",target.name AS "targetName",target.email AS "targetEmail"
+      FROM account_activity a
+      LEFT JOIN users actor ON actor.id=a.actor_id
+      JOIN users target ON target.id=a.user_id
+      ${filter}
+      ORDER BY a.created_at DESC,a.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+      [...values, limitValue, offsetValue])
+    res.json({ items: result.rows, limit: limitValue, offset: offsetValue })
+  })
+
+  router.use('/it-members', administrator)
+  router.get('/it-members', async (req, res) => {
+    const result = await pool.query(`SELECT id,name,email,role,active,created_at AS "createdAt"
+      FROM users WHERE role IN ('technician','administrator') ORDER BY role DESC,name ASC,id ASC`)
+    res.json(result.rows)
+  })
+
+  router.patch('/it-members/:id/role', limit(20, 15 * 60 * 1000), async (req, res) => {
+    const id = accountId(req.params.id)
+    const role = req.body.role
+    if (role !== 'technician' && role !== 'administrator') throw error(400, 'Choose a valid IT role.')
+    const reason = requiredReason(req.body.reason, true)
+    const actor = /** @type {Express.User} */ (req.user)
+    if (actor.id === id) throw error(409, 'You cannot change your own IT role.')
+    const member = await transaction(pool, async db => {
+      await db.query('SELECT pg_advisory_xact_lock(12732613)')
+      const target = /** @type {{ id:number, role:string, active:boolean } | undefined} */ (
+        (await db.query("SELECT id,role,active FROM users WHERE id=$1 AND role IN ('technician','administrator') FOR UPDATE", [id])).rows[0]
+      )
+      if (!target) throw error(404, 'IT member not found.')
+      if (target.role === role) throw error(409, 'The IT member already has that role.')
+      if (target.role === 'administrator' && target.active && role === 'technician') {
+        const count = await db.query("SELECT count(*)::int AS total FROM users WHERE role='administrator' AND active=true")
+        if (Number(count.rows[0]?.total) <= 1) throw error(409, 'The last active IT administrator cannot be demoted.')
+      }
+      await db.query('UPDATE users SET role=$1,account_updated_at=now() WHERE id=$2', [role, id])
+      await audit(db, id, actor.id, 'it_role_changed', reason, { before: { role: target.role }, after: { role } })
+      return { id, role }
+    })
+    res.json({ message: 'IT role updated.', member })
+  })
+  return router
+}
+module.exports = { accountRoutes }
+ + values.length }
+    if (req.query.action !== undefined) {
+      if (typeof req.query.action !== 'string' || !/^[a-z_]{2,50}$/.test(req.query.action)) throw error(400, 'Invalid audit action filter.')
+      where.push('a.action=' + add(req.query.action))
+    }
+    if (req.query.actorId !== undefined) {
+      const actorId = Number(req.query.actorId)
+      if (!Number.isSafeInteger(actorId) || actorId < 1) throw error(400, 'Invalid audit actor filter.')
+      where.push('a.actor_id=' + add(actorId))
+    }
+    if (req.query.from !== undefined) {
+      const from = Date.parse(String(req.query.from))
+      if (!Number.isFinite(from)) throw error(400, 'Invalid audit start date.')
+      where.push('a.created_at >= ' + add(new Date(from).toISOString()))
+    }
+    if (req.query.to !== undefined) {
+      const to = Date.parse(String(req.query.to))
+      if (!Number.isFinite(to)) throw error(400, 'Invalid audit end date.')
+      where.push('a.created_at <= ' + add(new Date(to).toISOString()))
+    }
+    if (req.query.q !== undefined) {
+      if (typeof req.query.q !== 'string' || req.query.q.trim().length > 100) throw error(400, 'Invalid audit search.')
+      const term = add('%' + req.query.q.trim() + '%')
+      where.push('(actor.name ILIKE ' + term + ' OR actor.email ILIKE ' + term + ' OR target.name ILIKE ' + term + ' OR target.email ILIKE ' + term + ')')
+    }
+    const filter = where.length ? 'WHERE ' + where.join(' AND ') : ''
+    const result = await pool.query(`SELECT a.id::text,a.action,a.reason,a.details,a.created_at AS "createdAt",
+      a.actor_id AS "actorId",actor.name AS "actorName",actor.email AS "actorEmail",
+      a.user_id AS "targetId",target.name AS "targetName",target.email AS "targetEmail"
+      FROM account_activity a
+      LEFT JOIN users actor ON actor.id=a.actor_id
+      JOIN users target ON target.id=a.user_id
+      ${filter}
+      ORDER BY a.created_at DESC,a.id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+      [...values, limitValue, offsetValue])
+    res.json({ items: result.rows, limit: limitValue, offset: offsetValue })
+  })
+
+  router.use('/it-members', administrator)
+  router.get('/it-members', async (req, res) => {
+    const result = await pool.query(`SELECT id,name,email,role,active,created_at AS "createdAt"
+      FROM users WHERE role IN ('technician','administrator') ORDER BY role DESC,name ASC,id ASC`)
+    res.json(result.rows)
+  })
+
+  router.patch('/it-members/:id/role', limit(20, 15 * 60 * 1000), async (req, res) => {
+    const id = accountId(req.params.id)
+    const role = req.body.role
+    if (role !== 'technician' && role !== 'administrator') throw error(400, 'Choose a valid IT role.')
+    const reason = requiredReason(req.body.reason, true)
+    const actor = /** @type {Express.User} */ (req.user)
+    if (actor.id === id) throw error(409, 'You cannot change your own IT role.')
+    const member = await transaction(pool, async db => {
+      await db.query('SELECT pg_advisory_xact_lock(12732613)')
+      const target = /** @type {{ id:number, role:string, active:boolean } | undefined} */ (
+        (await db.query("SELECT id,role,active FROM users WHERE id=$1 AND role IN ('technician','administrator') FOR UPDATE", [id])).rows[0]
+      )
+      if (!target) throw error(404, 'IT member not found.')
+      if (target.role === role) throw error(409, 'The IT member already has that role.')
+      if (target.role === 'administrator' && target.active && role === 'technician') {
+        const count = await db.query("SELECT count(*)::int AS total FROM users WHERE role='administrator' AND active=true")
+        if (Number(count.rows[0]?.total) <= 1) throw error(409, 'The last active IT administrator cannot be demoted.')
+      }
+      await db.query('UPDATE users SET role=$1,account_updated_at=now() WHERE id=$2', [role, id])
+      await audit(db, id, actor.id, 'it_role_changed', reason, { before: { role: target.role }, after: { role } })
+      return { id, role }
+    })
+    res.json({ message: 'IT role updated.', member })
+  })
+  return router
+}
+module.exports = { accountRoutes }
+ + values.length }
     if (req.query.action !== undefined) {
       if (typeof req.query.action !== 'string' || !/^[a-z_]{2,50}$/.test(req.query.action)) throw error(400, 'Invalid audit action filter.')
       where.push('a.action=' + add(req.query.action))

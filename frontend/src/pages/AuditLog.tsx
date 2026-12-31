@@ -23,7 +23,7 @@ export default function AuditLog(){
   const filters=new URLSearchParams({limit:'50',offset:String(page*50)})
   if(search.trim())filters.set('q',search.trim())
   if(action!=='all')filters.set('action',action)
-  const query=useQuery({queryKey:['audit-report',user.id,search,action,page],queryFn:()=>accountApi.audit(filters)})
+  const query=useQuery({queryKey:['audit-report',user.id,search,action,page],queryFn:()=>accountApi.audit(filters),enabled:user.role!=='employee'})
   if(user.role==='employee')return <Navigate to="/dashboard" replace/>
   const rows=query.data?.items??[]
   return <div className="space-y-5">

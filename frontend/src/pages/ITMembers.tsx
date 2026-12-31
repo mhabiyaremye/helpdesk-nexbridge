@@ -7,7 +7,7 @@ import type { ITMember, User } from '@/types/domain'
 
 export default function ITMembers(){
   const user=useOutletContext<User>()
-  const query=useQuery({queryKey:['it-members'],queryFn:accountApi.itMembers})
+  const query=useQuery({queryKey:['it-members'],queryFn:accountApi.itMembers,enabled:user.role==='administrator'})
   const [roles,setRoles]=useState<Record<number,'technician'|'administrator'>>({})
   const [reasons,setReasons]=useState<Record<number,string>>({})
   const [busy,setBusy]=useState<number|null>(null)
