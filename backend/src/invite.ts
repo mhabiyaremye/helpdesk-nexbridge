@@ -77,7 +77,7 @@ async function runInvitation(argv: string[], options: InviteOptions = {}): Promi
       let auditReason = reason
       if (actorEmail) {
         const actor = (await db.query(
-          "SELECT id FROM users WHERE email=$1 AND role IN ('technician','administrator') AND active=true AND account_state='approved' AND password_hash IS NOT NULL FOR SHARE",
+          "SELECT id FROM users WHERE email=$1 AND role='administrator' AND active=true AND account_state='approved' AND password_hash IS NOT NULL FOR SHARE",
           [actorEmail],
         )).rows[0] as { id: number } | undefined
         if (!actor) throw new Error('The acting account must be an active, activated IT member.')

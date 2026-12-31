@@ -4,18 +4,6 @@ const { error, limit } = require('./auth')
 const { audit, issueLink } = require('./account-lifecycle')
 
 /**
- * @param {Express.User | undefined} user
- */
-const isIT = user => user?.role === 'technician' || user?.role === 'administrator'
-/**
- * @param {import('express').Request} req
- * @param {import('express').Response} res
- * @param {import('express').NextFunction} next
- */
-const technician = (req, res, next) => isIT(req.user)
-  ? next()
-  : next(error(403, 'IT account management is required.'))
-/**
  * @param {import('express').Request} req
  * @param {import('express').Response} res
  * @param {import('express').NextFunction} next
@@ -58,7 +46,7 @@ function requiredReason(value, required = false) {
  */
 function accountRoutes(pool, { origin }) {
   const router = express.Router()
-  router.use('/accounts', technician)
+  router.use('/accounts', administrator)
 
   router.get('/accounts', async (req, res) => {
     const result = await pool.query(`SELECT u.id,u.name,u.email,u.account_state AS "status",u.password_hash IS NOT NULL AS activated,u.created_at AS "createdAt",u.account_updated_at AS "updatedAt",
@@ -148,7 +136,7 @@ function accountRoutes(pool, { origin }) {
     res.json(result)
   })
 
-  router.get('/audit', technician, async (req, res) => {
+  router.get('/audit', administrator, async (req, res) => {
     const limitValue = Number(req.query.limit ?? 50)
     const offsetValue = Number(req.query.offset ?? 0)
     if (!Number.isInteger(limitValue) || limitValue < 1 || limitValue > 100 ||

@@ -113,10 +113,10 @@ async function runAccountAction(argv: string[], options: AccountOptions = {}): P
 
     await transaction(pool, async db => {
       const actor = (await db.query(
-        "SELECT id FROM users WHERE email=$1 AND role IN ('technician','administrator') AND active=true AND account_state='approved' AND password_hash IS NOT NULL",
+        "SELECT id FROM users WHERE email=$1 AND role='administrator' AND active=true AND account_state='approved' AND password_hash IS NOT NULL",
         [actorEmail],
       )).rows[0] as { id: number } | undefined
-      if (!actor) throw new Error('The acting account must be an active IT member.')
+      if (!actor) throw new Error('The acting account must be an active IT administrator.')
       const user = (await db.query(
         "SELECT id,active,password_hash,account_state,role FROM users WHERE email=$1 AND role='employee' FOR UPDATE",
         [email],
