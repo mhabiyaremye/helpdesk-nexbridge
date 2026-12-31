@@ -157,7 +157,7 @@ test('rejected account remains inaccessible; duplicate requests do not reopen it
   assert.equal((await api('/accounts',{cookie:admin})).data.find(a=>a.id===account.id).status,'rejected')
   assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
   assert.equal((await api('/accounts/'+account.id+'/action',{method:'POST',cookie:admin,body:{action:'reconsider',identityVerified:true,reason:'Employee supplied the missing verification'}})).status,200)
-  assert.equal((await api('/accounts',{cookie:tech})).data.find(a=>a.id===account.id).status,'pending')
+  assert.equal((await api('/accounts',{cookie:admin})).data.find(a=>a.id===account.id).status,'pending')
 })
 test('manual IT recovery creates a persistent request without email and revokes sessions',async()=>{
   const prior=url
