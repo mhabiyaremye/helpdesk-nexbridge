@@ -79,6 +79,8 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
 async function start(options={}) {
   const env=options.env||process.env
   const pool=/** @type {ClosableDatabasePool} */ ((options.createPoolFn||createPool)())
+  const log=options.log||console.log
+  let server
   try {
     await (options.verifyRuntimeRoleFn||verifyRuntimeRole)(pool,env.APP_DB_ROLE)
     const secure=env.NODE_ENV==='production'
@@ -88,11 +90,22 @@ async function start(options={}) {
       mail:(options.createMailerFn||createMailer)(),
       serveFrontend:secure
     })
-    const server=app.listen(Number(env.PORT||3000),'0.0.0.0',()=> (options.log||console.log)('HelpDesk API listening.'))
+    server=app.listen(Number(env.PORT||3000),'0.0.0.0',()=>log('HelpDesk API listening.'))
+    await new Promise((resolve,reject)=>{
+      server.once('listening',resolve)
+      server.once('error',reject)
+    })
+    // Keep a handler after startup so later server errors do not become unhandled events.
+    server.on('error',()=>log('HTTP server encountered an error.'))
     if(options.registerSignalHandlers!==false) {
       for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
     }
   } catch(err) {
+    if(server) {
+      await new Promise(resolve=>{
+        try { server.close(()=>resolve()) } catch { resolve() }
+      })
+    }
     await pool.end()
     throw err
   }
