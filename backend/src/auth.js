@@ -40,14 +40,7 @@ function limit(max, windowMs) {
 }
 
 /**
- * Use an identity-and-IP bucket in addition to a higher shared-IP ceiling.
- * This prevents one account from exhausting the login/recovery quota of
- * every colleague behind the same office NAT.
- * @param {number} max
- * @param {number} windowMs
- * @returns {import('express').RequestHandler}
- */
-/**
+ * Resolve the identity-and-IP bucket for login and recovery requests.
  * @param {import('express').Request} req
  * @returns {string}
  */
@@ -57,6 +50,14 @@ function emailRateKey(req) {
   return 'identity:' + identity + ':ip:' + ipKeyGenerator(req.ip || '127.0.0.1')
 }
 
+/**
+ * Use an identity-and-IP bucket in addition to a higher shared-IP ceiling.
+ * This prevents one account from exhausting the login/recovery quota of
+ * every colleague behind the same office NAT.
+ * @param {number} max
+ * @param {number} windowMs
+ * @returns {import('express').RequestHandler}
+ */
 function limitByEmail(max, windowMs) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
@@ -66,11 +67,7 @@ function limitByEmail(max, windowMs) {
 }
 
 /**
- * @param {number} max
- * @param {number} windowMs
- * @returns {import('express').RequestHandler}
- */
-/**
+ * Resolve the token-and-IP bucket for activation/reset attempts.
  * @param {import('express').Request} req
  * @returns {string}
  */
@@ -79,6 +76,11 @@ function tokenRateKey(req) {
   return 'token:' + (validToken(raw) ? hashToken(raw) : 'invalid') + ':ip:' + ipKeyGenerator(req.ip || '127.0.0.1')
 }
 
+/**
+ * @param {number} max
+ * @param {number} windowMs
+ * @returns {import('express').RequestHandler}
+ */
 function limitByToken(max, windowMs) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
