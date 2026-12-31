@@ -1,15 +1,27 @@
 name: Backend checks
+
 on:
   push:
+    branches:
+      - main
     paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
   pull_request:
+    branches:
+      - main
     paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
+
+# Run one backend check per PR at a time. New commits supersede older runs.
+concurrency:
+  group: backend-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
+
 jobs:
   checks:
     runs-on: ubuntu-latest
