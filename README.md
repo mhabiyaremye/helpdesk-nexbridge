@@ -14,9 +14,13 @@ Pilot software, not yet approved for broad production rollout. Obtain company ap
 
 The first IT administrator is assigned through an explicit, one-time command. Do not put an administrator email address in source code, migrations, or the public registration flow.
 
-1. Invite the intended account as an IT technician using the existing invitation process.
+1. From a trusted deployment shell, issue the first technician invitation with an explicit one-time bootstrap confirmation (use the same verified email for both variables):
+
+   `INITIAL_IT_BOOTSTRAP_EMAIL=verified-address@example.com INITIAL_IT_BOOTSTRAP_CONFIRM=true npm run invite -- technician verified-address@example.com "Full Name"`
+
+   This first invitation is recorded as a system bootstrap event. All later invitations require `INVITE_ACTOR_EMAIL` and `INVITE_ACTION_REASON`, attributing them to an active IT member.
 2. The technician must activate the account and sign in at least once so the account is active and has a password.
-3. Run the bootstrap command from a trusted deployment shell with the production database connection available:
+3. Run the administrator bootstrap command from a trusted deployment shell with the production database connection available:
 
    `ADMIN_BOOTSTRAP_EMAIL=verified-address@example.com npm run bootstrap-admin -- --confirm-initial-admin`
 
@@ -25,3 +29,6 @@ The first IT administrator is assigned through an explicit, one-time command. Do
 The command refuses to run without the explicit confirmation flag, requires an already activated technician account, and refuses to run if an active administrator already exists. It is not part of application startup. Keep the environment variable scoped to this one command; do not save it as a permanent runtime secret.
 
 Subsequent IT role changes must be performed by an administrator through IT team access. The application and database protect the last active administrator. A future administrator email change must use a separately verified account-email change workflow; changing an environment variable does not change the account identity.
+
+
+The account-management CLI also requires `ACCOUNT_ACTOR_EMAIL` and `ACCOUNT_ACTION_REASON`; direct command-line deactivation/reactivation is limited to employee accounts and writes to the same audit history.
