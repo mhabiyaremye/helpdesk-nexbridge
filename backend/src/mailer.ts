@@ -1,3 +1,5 @@
+import type { SentMessageInfo } from 'nodemailer'
+
 interface SmtpTransportOptions {
   host: string
   port: number
@@ -17,11 +19,6 @@ interface MailMessage {
   to: string
   subject: string
   text: string
-}
-
-export interface SentMessageInfo {
-  messageId: string
-  [key: string]: unknown
 }
 
 interface SmtpTransport {
