@@ -92,8 +92,16 @@ async function start(options={}) {
     })
     server=app.listen(Number(env.PORT||3000),'0.0.0.0',()=>log('HelpDesk API listening.'))
     await new Promise((resolve,reject)=>{
-      server.once('listening',resolve)
-      server.once('error',reject)
+      const onListening=()=>{
+        server.removeListener('error',onStartupError)
+        resolve()
+      }
+      const onStartupError=err=>{
+        server.removeListener('listening',onListening)
+        reject(err)
+      }
+      server.once('listening',onListening)
+      server.once('error',onStartupError)
     })
     // Keep a handler after startup so later server errors do not become unhandled events.
     server.on('error',()=>log('HTTP server encountered an error.'))
