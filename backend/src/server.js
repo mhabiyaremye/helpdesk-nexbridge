@@ -80,6 +80,7 @@ async function start(options={}) {
   const env=options.env||process.env
   const pool=/** @type {ClosableDatabasePool} */ ((options.createPoolFn||createPool)())
   const log=options.log||console.log
+  /** @type {import('node:http').Server | undefined} */
   let server
   try {
     await (options.verifyRuntimeRoleFn||verifyRuntimeRole)(pool,env.APP_DB_ROLE)
@@ -91,10 +92,11 @@ async function start(options={}) {
       serveFrontend:secure
     })
     server=app.listen(Number(env.PORT||3000),'0.0.0.0',()=>log('HelpDesk API listening.'))
-    await new Promise((resolve,reject)=>{
+    /** @type {Promise<void>} */
+    const listening= new Promise((resolve,reject)=>{
       const onListening=()=>{
         server.removeListener('error',onStartupError)
-        resolve()
+        resolve(undefined)
       }
       const onStartupError=err=>{
         server.removeListener('listening',onListening)
@@ -103,6 +105,7 @@ async function start(options={}) {
       server.once('listening',onListening)
       server.once('error',onStartupError)
     })
+    await listening
     // Keep a handler after startup so later server errors do not become unhandled events.
     server.on('error',()=>log('HTTP server encountered an error.'))
     if(options.registerSignalHandlers!==false) {
@@ -110,9 +113,11 @@ async function start(options={}) {
     }
   } catch(err) {
     if(server) {
-      await new Promise(resolve=>{
-        try { server.close(()=>resolve()) } catch { resolve() }
+      /** @type {Promise<void>} */
+      const closing=new Promise(resolve=>{
+        try { server.close(()=>resolve(undefined)) } catch { resolve(undefined) }
       })
+      await closing
     }
     await pool.end()
     throw err
