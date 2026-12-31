@@ -71,20 +71,25 @@ Signed-in users can change their own password under My account, which revokes ex
 
 ## Release preparation
 
-Use a dedicated database and same-origin HTTPS application. The web service must never run migrations or receive the migration credential. Production migrations run as a separate, manually approved GitHub Actions release operation.
+Use a dedicated database and same-origin HTTPS application. The web service must never run migrations or receive the migration credential. Production migrations run as a separate, manually triggered GitHub Actions release operation protected by a required GitHub environment approval.
 
-### One-time GitHub release configuration
+### Mandatory one-time GitHub release configuration
 
-1. In GitHub repository settings, create an environment named `production-migrations`.
-2. Restrict that environment to the `main` branch and configure a required reviewer/approval gate where supported by the repository plan and policy.
-3. Add the environment secret `MIGRATOR_DATABASE_URL` containing the dedicated PostgreSQL migration-role connection string. Add the environment variable `APP_DB_ROLE` containing the exact PostgreSQL role name used by the web service's `DATABASE_URL`.
-4. Keep the migration role separate from the runtime role. It must have the authority needed to apply schema migrations and grant the intended runtime privileges. Never place its connection string in Render, repository files, workflow logs or ordinary GitHub repository secrets.
+Before the migration workflow may be used, all of the following are release prerequisites:
+
+1. Create a GitHub environment named `production-migrations`.
+2. Configure its deployment branch policy to allow **only `main`**.
+3. Configure at least one designated, authorized required reviewer. The environment must pause for that review before the migration job can access its environment secrets. Do not proceed if the repository/account configuration cannot enforce this approval gate.
+4. Add the environment secret `MIGRATOR_DATABASE_URL` containing the dedicated PostgreSQL migration-role connection string. Add the environment variable `APP_DB_ROLE` containing the exact PostgreSQL role name used by the web service's `DATABASE_URL`.
+5. Keep the migration role separate from the runtime role. It must have the authority needed to apply schema migrations and grant the intended runtime privileges. Never place its connection string in Render, repository files, workflow logs or ordinary GitHub repository secrets.
+
+The workflow pins its third-party Actions to reviewed full commit SHAs. Update those pins only through a reviewed dependency update that verifies the upstream release and full commit SHA.
 
 ### Controlled migration release
 
-From GitHub Actions, manually run **Production database migrations** against the `main` branch and explicitly enable the production-target confirmation input. The workflow checks out the selected `main` revision, installs backend dependencies, compiles the migration CLI, and runs `npm run migrate:run --prefix backend`. The migration CLI fails the job on any migration error and closes its database pool. Concurrent release runs are serialized.
+From GitHub Actions, manually run **Production database migrations** against the `main` branch and explicitly enable the production-target confirmation input. The workflow checks out the selected `main` revision, installs backend dependencies and compiles the migration CLI without exposing database credentials to those steps. It validates that the protected environment inputs exist, then injects the migration connection string and application role only into the final migration step. The migration CLI fails the job on any migration error and closes its database pool. Concurrent release runs are serialized.
 
-**Do not deploy the web service unless this workflow completed successfully for the exact `main` commit you intend to deploy.** A failed or skipped workflow is a release blocker. Review the workflow run and commit SHA before proceeding. This workflow changes the database only when an authorized operator manually starts it and the protected environment permits it; it is not part of normal CI or application startup.
+**Do not run production migrations unless the `production-migrations` environment has the `main`-only deployment policy and a required reviewer configured. Do not deploy the web service unless the migration workflow completed successfully for the exact `main` commit you intend to deploy.** A failed, skipped or unapproved workflow is a release blocker. Review the workflow run, approval and commit SHA before proceeding. This workflow changes the database only when an authorized operator manually starts it and the protected environment permits it; it is not part of normal CI or application startup.
 
 ### Render web service configuration
 
