@@ -1,4 +1,4 @@
-export type Role = 'employee' | 'technician'
+export type Role = 'employee' | 'technician' | 'administrator'
 export type TicketStatus = 'open' | 'in_progress' | 'resolved'
 export type Priority = 'low' | 'medium' | 'high'
 export const categories = ['Hardware', 'Software', 'Network', 'Account Access', 'CCTV', 'Attendance / Access Control', 'Telephony', 'Other'] as const
@@ -40,5 +40,8 @@ export interface TicketNotification { id: string; recipientId: number; ticketId:
 export type AccountStatus = 'pending' | 'approved' | 'rejected' | 'disabled'
 export type AccountAction = 'approve' | 'reject' | 'disable' | 'enable' | 'activation' | 'recovery' | 'reconsider'
 export type EmployeeAccount = { id: number; name: string; email: string; status: AccountStatus; activated: boolean; createdAt: string; updatedAt: string; recoveryRequestedAt: string | null }
-export type AccountActivity = { id: string; action: string; createdAt: string; actorName: string | null }
+export type AccountActivity = { id: string; action: string; reason: string; details: Record<string, unknown>; createdAt: string; actorName: string | null; actorEmail: string | null }
+export type ITMember = { id: number; name: string; email: string; role: Exclude<Role, 'employee'>; active: boolean; createdAt: string }
+export type AuditEvent = { id: string; action: string; reason: string; details: Record<string, unknown>; createdAt: string; actorId: number | null; actorName: string | null; actorEmail: string | null; targetId: number; targetName: string; targetEmail: string }
+export type AuditReport = { items: AuditEvent[]; limit: number; offset: number }
 export type AccountActionResult = { message: string; link?: { url: string; expiresAt: string } }
