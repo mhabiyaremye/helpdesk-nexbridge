@@ -13,7 +13,7 @@
     "src/accounts.js",
     "src/tickets.js",
     "src/invite.ts",
-    "src/account.js",
+    "src/account.ts",
     "src/migrate.js",
     "src/server.js",
     "src/types/pg.d.ts",
