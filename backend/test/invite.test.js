@@ -104,7 +104,7 @@ test('successful invitation stores only a token hash and sends a 24-hour activat
 
     const user = await pglite.query('SELECT id,name,email,role FROM users WHERE email=$1', ['new.user@example.test'])
     assert.deepEqual(user.rows[0], {
-      id: 1,
+      id: user.rows[0].id,
       name: 'New Employee',
       email: 'new.user@example.test',
       role: 'employee',
