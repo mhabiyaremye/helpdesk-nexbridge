@@ -99,7 +99,7 @@ async function start(options={}) {
         listeningServer.removeListener('error',onStartupError)
         resolve(undefined)
       }
-      const onStartupError=err=>{
+      const onStartupError=(/** @type {Error} */ err)=>{
         listeningServer.removeListener('listening',onListening)
         reject(err)
       }
@@ -114,9 +114,10 @@ async function start(options={}) {
     }
   } catch(err) {
     if(server) {
+      const failedServer=server
       /** @type {Promise<void>} */
       const closing=new Promise(resolve=>{
-        try { server.close(()=>resolve(undefined)) } catch { resolve(undefined) }
+        try { failedServer.close(()=>resolve(undefined)) } catch { resolve(undefined) }
       })
       await closing
     }
