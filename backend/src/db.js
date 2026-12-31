@@ -56,6 +56,23 @@ async function verifyRuntimeRole(pool, expectedRole = process.env.APP_DB_ROLE) {
 }
 
 /**
+ * Verify that a migration connection reached the explicitly configured production database.
+ * @param {DatabasePool} pool
+ * @param {string | undefined} expectedDatabaseName
+ * @returns {Promise<void>}
+ */
+async function verifyMigrationTarget(pool, expectedDatabaseName = process.env.EXPECTED_PRODUCTION_DATABASE_NAME) {
+  if (!expectedDatabaseName) {
+    throw new Error('EXPECTED_PRODUCTION_DATABASE_NAME is required in production.')
+  }
+
+  const result = await pool.query('SELECT current_database() AS database_name')
+  if (result.rows[0]?.database_name !== expectedDatabaseName) {
+    throw new Error('Migration database target mismatch: connection did not reach EXPECTED_PRODUCTION_DATABASE_NAME.')
+  }
+}
+
+/**
  * Use a dedicated migration role in production. Local development may reuse DATABASE_URL.
  * @returns {ClosableDatabasePool}
  */
@@ -137,13 +154,16 @@ function migrationChecksum(sql) {
 /**
  * Apply pending SQL migrations atomically while holding a transaction-scoped advisory lock.
  * @param {DatabasePool} pool
- * @param {{ migrationsDir?: string, appRole?: string }} [options]
+ * @param {{ migrationsDir?: string, appRole?: string, expectedDatabaseName?: string }} [options]
  * @returns {Promise<void>}
  */
 async function migrate(pool, options = {}) {
   const appRole = options.appRole || process.env.APP_DB_ROLE
   if (process.env.NODE_ENV === 'production' && !appRole) {
     throw new Error('APP_DB_ROLE is required in production.')
+  }
+  if (process.env.NODE_ENV === 'production') {
+    await verifyMigrationTarget(pool, options.expectedDatabaseName || process.env.EXPECTED_PRODUCTION_DATABASE_NAME)
   }
   await transaction(pool, async db => {
     await db.query('SELECT pg_advisory_xact_lock(12732612)')
@@ -202,4 +222,4 @@ async function migrate(pool, options = {}) {
   })
 }
 
-module.exports = { createPool, createMigrationPool, verifyRuntimeRole, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }
+module.exports = { createPool, createMigrationPool, verifyRuntimeRole, verifyMigrationTarget, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }

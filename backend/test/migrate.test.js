@@ -6,7 +6,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { PGlite } = require('@electric-sql/pglite')
 const { Pool } = require('pg')
-const { migrate, orderMigrations, migrationChecksum, transaction, verifyRuntimeRole } = require('../src/db')
+const { migrate, orderMigrations, migrationChecksum, transaction, verifyRuntimeRole, verifyMigrationTarget } = require('../src/db')
 
 async function temporaryMigrations(files) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'helpdesk-migrations-'))
@@ -75,6 +75,61 @@ test('production runtime startup requires APP_DB_ROLE before checking the connec
     else process.env.NODE_ENV = previousNodeEnv
     if (previousAppDbRole === undefined) delete process.env.APP_DB_ROLE
     else process.env.APP_DB_ROLE = previousAppDbRole
+  }
+})
+
+
+test('migration target verification requires an expected production database name', async () => {
+  await assert.rejects(
+    verifyMigrationTarget({ query: async () => assert.fail('Database must not be queried without an expected name.') }, undefined),
+    /EXPECTED_PRODUCTION_DATABASE_NAME is required in production/
+  )
+})
+
+test('migration target verification accepts only the exact connected database name', async () => {
+  let queried = false
+  await verifyMigrationTarget({
+    query: async sql => {
+      queried = true
+      assert.equal(sql, 'SELECT current_database() AS database_name')
+      return { rows: [{ database_name: 'helpdesk_production' }], rowCount: 1 }
+    },
+  }, 'helpdesk_production')
+  assert.equal(queried, true)
+
+  await assert.rejects(
+    verifyMigrationTarget({
+      query: async () => ({ rows: [{ database_name: 'helpdesk_staging' }], rowCount: 1 }),
+    }, 'helpdesk_production'),
+    /Migration database target mismatch/
+  )
+})
+
+test('production migrations refuse to begin when the connected database does not match the expected target', async () => {
+  const previousNodeEnv = process.env.NODE_ENV
+  const previousAppDbRole = process.env.APP_DB_ROLE
+  const previousExpectedDatabase = process.env.EXPECTED_PRODUCTION_DATABASE_NAME
+  process.env.NODE_ENV = 'production'
+  process.env.APP_DB_ROLE = 'helpdesk_app'
+  process.env.EXPECTED_PRODUCTION_DATABASE_NAME = 'helpdesk_production'
+  let transactionStarted = false
+  const pool = {
+    query: async () => ({ rows: [{ database_name: 'helpdesk_staging' }], rowCount: 1 }),
+    connect: async () => {
+      transactionStarted = true
+      throw new Error('Migration transaction must not start for the wrong database.')
+    },
+  }
+  try {
+    await assert.rejects(migrate(pool, { migrationsDir: '/path/that/must/not/be/read' }), /Migration database target mismatch/)
+    assert.equal(transactionStarted, false)
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = previousNodeEnv
+    if (previousAppDbRole === undefined) delete process.env.APP_DB_ROLE
+    else process.env.APP_DB_ROLE = previousAppDbRole
+    if (previousExpectedDatabase === undefined) delete process.env.EXPECTED_PRODUCTION_DATABASE_NAME
+    else process.env.EXPECTED_PRODUCTION_DATABASE_NAME = previousExpectedDatabase
   }
 })
 
