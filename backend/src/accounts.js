@@ -3,9 +3,15 @@ const { transaction } = require('./db')
 const { error, limit } = require('./auth')
 const { audit, issueLink } = require('./account-lifecycle')
 
-/** @param {Express.User | undefined} user */
+/**
+ * @param {Express.User | undefined} user
+ */
 const isIT = user => user?.role === 'technician' || user?.role === 'administrator'
-/** @param {import('express').Request} req @param {import('express').Response} res @param {import('express').NextFunction} next */
+/**
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ * @param {import('express').NextFunction} next
+ */
 const technician = (req, res, next) => isIT(req.user)
   ? next()
   : next(error(403, 'IT account management is required.'))
@@ -14,14 +20,21 @@ const administrator = (req, res, next) => req.user?.role === 'administrator'
   ? next()
   : next(error(403, 'IT administrator access is required.'))
 
-/** @param {string | string[]} value @returns {number} */
+/**
+ * @param {string | string[]} value
+ * @returns {number}
+ */
 function accountId(value) {
   const id = Number(value)
   if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) throw error(404, 'Account not found.')
   return id
 }
 
-/** @param {unknown} value @param {boolean} [required] @returns {string} */
+/**
+ * @param {unknown} value
+ * @param {boolean} [required]
+ * @returns {string}
+ */
 function requiredReason(value, required = false) {
   if (typeof value !== 'string') {
     if (required) throw error(400, 'Provide a reason for this account change.')
@@ -34,7 +47,11 @@ function requiredReason(value, required = false) {
   return reason
 }
 
-/** @param {import('./db').DatabasePool} pool @param {{ origin: string }} options @returns {import('express').Router} */
+/**
+ * @param {import('./db').DatabasePool} pool
+ * @param {{ origin: string }} options
+ * @returns {import('express').Router}
+ */
 function accountRoutes(pool, { origin }) {
   const router = express.Router()
   router.use('/accounts', technician)
