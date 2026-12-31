@@ -11,7 +11,7 @@ ALTER TABLE account_activity ADD CONSTRAINT account_activity_action_check CHECK 
     'registered','approved','rejected','reopened','disabled','enabled',
     'activation_issued','activated','recovery_requested','recovery_issued',
     'recovery_completed','password_changed','administrator_bootstrapped',
-    'it_role_changed'
+    'it_role_changed','invited','invitation_issued'
   )
 );
 

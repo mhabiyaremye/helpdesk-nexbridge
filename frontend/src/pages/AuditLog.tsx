@@ -13,8 +13,9 @@ const actionLabels: Record<string,string> = {
   recovery_requested:'Recovery requested', recovery_issued:'Recovery link issued',
   recovery_completed:'Recovery completed', password_changed:'Password changed',
   administrator_bootstrapped:'Initial administrator assigned', it_role_changed:'IT role changed',
+  invited:'Account invited', invitation_issued:'Invitation reissued',
 }
-const actions = ['disabled','enabled','rejected','approved','it_role_changed','administrator_bootstrapped','recovery_issued','password_changed']
+const actions = ['disabled','enabled','rejected','approved','invited','invitation_issued','it_role_changed','administrator_bootstrapped','recovery_issued','password_changed']
 export default function AuditLog(){
   const user=useOutletContext<User>()
   const [search,setSearch]=useState('')
