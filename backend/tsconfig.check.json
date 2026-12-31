@@ -17,7 +17,8 @@
     "src/migrate.js",
     "src/server.js",
     "src/types/pg.d.ts",
-    "src/types/express.d.ts"
+    "src/types/express.d.ts",
+    "src/types/mailer.d.ts"
   ],
   "exclude": [
     "node_modules",
