@@ -42,4 +42,6 @@ Ticket shape is defined in `frontend/src/types/domain.ts`. Ticket mutations, act
 
 Attachments are capped at three per ticket, 5 MiB each, with allowed MIME and signature checks. They are stored as bytea for this small pilot and served through authenticated routes. Do not upload customer data or credentials. More sophisticated file scanning, storage/retention and pagination remain production hardening tasks.
 
+Rate limits use per-user keys for authenticated requests and separate identity/IP or token/IP buckets for login, recovery and link consumption, plus higher shared-IP ceilings for office networks. The backing store is process-local; configure a shared store before running multiple application instances.
+
 In-app notifications are persistent and refreshed every 15 seconds when the workspace is active. Recovery requests are persisted without an email sender. Only an administrator can verify employee identity and issue a private 30-minute reset link; the employee sets the password. IT role assignment and account changes are recorded in the immutable account audit history. Email delivery for ticket updates is intentionally not included in this pilot.

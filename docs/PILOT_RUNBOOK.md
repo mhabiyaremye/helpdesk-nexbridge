@@ -85,7 +85,7 @@ Set `NODE_ENV=production`, `APP_ORIGIN` to the deployed HTTPS origin (without tr
 
 - Backend: `npm test` (isolated PostgreSQL-compatible PGlite test database by default; CI also runs actual PostgreSQL via `TEST_DATABASE_URL`).
 - Frontend: `npm run lint`, `npm test`, `npm run build`.
-- Check first-administrator bootstrap, administrator invitation and employee lifecycle controls, technician denial of privileged account routes, ticket assignment/resolution by IT members, notification, cross-user isolation, session expiry/logout, mobile view and developer footer.
+- Check first-administrator bootstrap and prior-session revocation, administrator invitation and employee lifecycle controls, technician denial of privileged account routes, IT role changes and session revocation, same-office-IP login rate-limit isolation, ticket assignment/resolution by IT members, notification, cross-user isolation, session expiry/logout, mobile view and developer footer.
 - Never use live company records in automated tests.
 - For pilot operations, use only approved internal users and synthetic/non-sensitive initial tickets; collect feedback before widening access.
 
