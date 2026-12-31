@@ -20,16 +20,13 @@ jobs:
   migrate:
     if: github.ref == 'refs/heads/main' && inputs.confirm_production_target == true
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: production-migrations
-    env:
-      NODE_ENV: production
-      MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
-      APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
     steps:
       - name: Check out the approved main revision
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
@@ -38,5 +35,16 @@ jobs:
         run: npm ci --prefix backend
       - name: Build the migration runner
         run: npm run build --prefix backend
+      - name: Validate protected migration configuration
+        env:
+          MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
+          APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
+        run: |
+          test -n "$MIGRATOR_DATABASE_URL" || { echo "::error::MIGRATOR_DATABASE_URL is not configured in the production-migrations environment."; exit 1; }
+          test -n "$APP_DB_ROLE" || { echo "::error::APP_DB_ROLE is not configured in the production-migrations environment."; exit 1; }
       - name: Apply and verify database migrations
+        env:
+          NODE_ENV: production
+          MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
+          APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
         run: npm run migrate:run --prefix backend
