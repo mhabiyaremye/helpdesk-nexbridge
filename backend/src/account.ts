@@ -30,7 +30,7 @@ interface AccountResult {
   url: string | null
 }
 
-const USAGE = 'Usage: npm run account -- disable|enable|recover email@example.com'
+const USAGE = 'Usage: ACCOUNT_ACTOR_EMAIL=it@example.com ACCOUNT_ACTION_REASON="Reason" npm run account -- disable|enable|recover email@example.com'
 
 const { createPool, transaction } = require('./db') as {
   createPool: () => AccountPool
@@ -42,7 +42,7 @@ const { validEmail, token, hashToken } = require('./security') as {
   hashToken(value: string): string
 }
 const { audit } = require('./account-lifecycle') as {
-  audit(db: AccountClient, userId: number, actorId: number | null, action: string): Promise<void>
+  audit(db: AccountClient, userId: number, actorId: number | null, action: string, reason?: string, details?: Record<string, unknown>): Promise<void>
 }
 
 /**
@@ -98,6 +98,11 @@ async function runAccountAction(argv: string[], options: AccountOptions = {}): P
   const { action, email } = validateAccountArguments(argv)
   const env = options.env || process.env
   const origin = action === 'recover' ? validateAppOrigin(env.APP_ORIGIN) : null
+  const actorEmail = env.ACCOUNT_ACTOR_EMAIL?.trim().toLowerCase()
+  const reason = env.ACCOUNT_ACTION_REASON?.trim() || ''
+  if (!validEmail(actorEmail) || reason.length < 5 || reason.length > 500) {
+    throw new Error('ACCOUNT_ACTOR_EMAIL and ACCOUNT_ACTION_REASON (5–500 characters) are required for accountable account operations.')
+  }
   const createPoolFn = options.createPoolFn || createPool
   const createToken = options.tokenFn || token
   const digestToken = options.hashTokenFn || hashToken
@@ -107,17 +112,24 @@ async function runAccountAction(argv: string[], options: AccountOptions = {}): P
     const rawToken = action === 'recover' ? createToken() : null
 
     await transaction(pool, async db => {
+      const actor = (await db.query(
+        "SELECT id FROM users WHERE email=$1 AND role IN ('technician','administrator') AND active=true AND account_state='approved' AND password_hash IS NOT NULL",
+        [actorEmail],
+      )).rows[0] as { id: number } | undefined
+      if (!actor) throw new Error('The acting account must be an active IT member.')
       const user = (await db.query(
-        'SELECT id,active,password_hash,account_state FROM users WHERE email=$1 FOR UPDATE',
+        "SELECT id,active,password_hash,account_state,role FROM users WHERE email=$1 AND role='employee' FOR UPDATE",
         [email],
       )).rows[0] as {
         id: number
         active: boolean
         password_hash: string | null
         account_state: string
+        role: string
       } | undefined
-
       if (!user) throw new Error('Account not found.')
+      if (actor.id === user.id) throw new Error('IT members cannot change their own accounts through this command.')
+      const before = user.account_state
 
       if (action === 'recover') {
         if (!user.active || !user.password_hash) {
@@ -146,7 +158,7 @@ async function runAccountAction(argv: string[], options: AccountOptions = {}): P
             [user.id],
           )
         }
-        await audit(db, user.id, null, 'recovery_issued')
+        await audit(db, user.id, actor.id, 'recovery_issued', reason, { before: { accountState: before }, after: { accountState: before } })
       } else {
         if (
           (action === 'enable' && user.account_state !== 'disabled') ||
@@ -165,7 +177,7 @@ async function runAccountAction(argv: string[], options: AccountOptions = {}): P
           "UPDATE recovery_requests SET state='cancelled',updated_at=now() WHERE user_id=$1 AND state IN ('pending','issued')",
           [user.id],
         )
-        await audit(db, user.id, null, action === 'enable' ? 'enabled' : 'disabled')
+        await audit(db, user.id, actor.id, action === 'enable' ? 'enabled' : 'disabled', reason, { before: { accountState: before }, after: { accountState: action === 'enable' ? 'approved' : 'disabled' } })
       }
     })
 
