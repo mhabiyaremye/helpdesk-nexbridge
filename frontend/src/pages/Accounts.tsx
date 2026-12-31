@@ -71,7 +71,7 @@ function AccountManager({ user }: {user: User}) {
           {selected.status==='rejected'&&<p className="form-hint">This request was rejected. Reopen it only after verifying the employee and the reason for reconsideration.</p>}
           </div>
         </section>
-        <section className="panel"><div className="panel-heading"><h2>Account activity</h2><History size={19}/></div><div className="account-history">{history.isPending?<p>Loading…</p>:history.isError?<p role="alert">Unable to load history.</p>:history.data?.length?history.data.map(item=><div key={item.id}><strong>{item.action.replaceAll('_',' ')}</strong><small>{item.actorName??'System'}{item.actorEmail?' ('+item.actorEmail+')':''} · {formatDateTime(item.createdAt)}{item.reason&&<p>{item.reason}</p>}</small></div>):<p>No activity recorded.</p>}</div></section>
+        <section className="panel"><div className="panel-heading"><h2>Account activity</h2><History size={19}/></div><div className="account-history">{history.isPending?<p>Loading…</p>:history.isError?<p role="alert">Unable to load history.</p>:history.data?.length?history.data.map(item=><div key={item.id}><strong>{item.action.replaceAll('_',' ')}</strong><small>{item.actorName??'System'}{item.actorEmail?' ('+item.actorEmail+')':''} · {formatDateTime(item.createdAt)}</small>{item.reason&&<p className="form-hint">{item.reason}</p>}</div>):<p>No activity recorded.</p>}</div></section>
       </div>}
     </div>
   </>
