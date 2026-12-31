@@ -1,41 +1,7 @@
-import type { SentMessageInfo } from 'nodemailer'
+import type { Mailer } from './types/mailer'
 
-interface SmtpTransportOptions {
-  host: string
-  port: number
-  secure: boolean
-  requireTLS: boolean
-  auth?: {
-    user: string
-    pass?: string
-  }
-  connectionTimeout: number
-  greetingTimeout: number
-  socketTimeout: number
-}
-
-interface MailMessage {
-  from: string
-  to: string
-  subject: string
-  text: string
-}
-
-interface SmtpTransport {
-  sendMail(message: MailMessage): Promise<SentMessageInfo>
-}
-
-type CreateTransport = (options: SmtpTransportOptions) => SmtpTransport
-
-type Mailer = (
-  to: string,
-  subject: string,
-  text: string,
-) => Promise<SentMessageInfo>
-
-const nodemailer = require('nodemailer') as {
-  createTransport: CreateTransport
-}
+const nodemailer = require('nodemailer') as typeof import('nodemailer')
+type CreateTransport = typeof nodemailer.createTransport
 
 /**
  * Create the optional SMTP mailer.
