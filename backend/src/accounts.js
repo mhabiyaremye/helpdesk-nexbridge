@@ -161,7 +161,7 @@ function accountRoutes(pool, { origin }) {
      * @param {unknown} value
      * @returns {string}
      */
-    const add = value => { values.push(value); return '
+    const add = value => { values.push(value); return '$' + values.length }
     if (req.query.action !== undefined) {
       if (typeof req.query.action !== 'string' || !/^[a-z_]{2,50}$/.test(req.query.action)) throw error(400, 'Invalid audit action filter.')
       where.push('a.action=' + add(req.query.action))
