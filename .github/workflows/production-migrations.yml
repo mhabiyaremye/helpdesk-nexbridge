@@ -35,16 +35,12 @@ jobs:
         run: npm ci --prefix backend
       - name: Build the migration runner
         run: npm run build --prefix backend
-      - name: Validate protected migration configuration
-        env:
-          MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
-          APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
-        run: |
-          test -n "$MIGRATOR_DATABASE_URL" || { echo "::error::MIGRATOR_DATABASE_URL is not configured in the production-migrations environment."; exit 1; }
-          test -n "$APP_DB_ROLE" || { echo "::error::APP_DB_ROLE is not configured in the production-migrations environment."; exit 1; }
       - name: Apply and verify database migrations
         env:
           NODE_ENV: production
           MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
           APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
-        run: npm run migrate:run --prefix backend
+        run: |
+          test -n "$MIGRATOR_DATABASE_URL" || { echo "::error::MIGRATOR_DATABASE_URL is not configured in the production-migrations environment."; exit 1; }
+          test -n "$APP_DB_ROLE" || { echo "::error::APP_DB_ROLE is not configured in the production-migrations environment."; exit 1; }
+          npm run migrate:run --prefix backend
