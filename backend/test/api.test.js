@@ -128,7 +128,9 @@ test('public employee registration cannot grant privileges; IT approval and acti
   const act='/accounts/'+found.id+'/action'
   assert.equal((await api(act,{method:'POST',cookie:other,body:{action:'approve',identityVerified:true}})).status,403)
   assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'approve',identityVerified:false}})).status,400)
-  assert.equal((await api('/accounts/'+techId+'/action',{method:'POST',cookie:tech,body:{action:'disable'}})).status,404)
+  assert.equal((await api('/accounts/'+techId+'/action',{method:'POST',cookie:tech,body:{action:'disable',reason:'Self-disable attempt'}})).status,409)
+  assert.equal((await api('/accounts/'+employeeId+'/action',{method:'POST',cookie:employee,body:{action:'disable',reason:'Self-disable attempt'}})).status,403)
+  assert.equal((await api('/accounts/'+employeeId+'/action',{method:'POST',cookie:tech,body:{action:'disable'}})).status,400)
   const approved=await api(act,{method:'POST',cookie:tech,body:{action:'approve',identityVerified:true}})
   assert.equal(approved.status,200,JSON.stringify(approved.data));assert.ok(approved.data.link.url.includes('/activate#token='))
   assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
@@ -189,4 +191,25 @@ test('manual IT recovery creates a persistent request without email and revokes 
     assert.equal((await api('/auth/me',{cookie})).status,401)
     assert.equal((await api('/auth/login',{method:'POST',body:{email,password:change.password}})).status,200)
   }finally{url=prior;await new Promise(resolve=>manual.close(resolve))}
+})
+
+test('administrator RBAC, self-protection, last-admin guard and immutable audit reporting',async()=>{
+  assert.equal((await api('/it-members',{cookie:tech})).status,403)
+  assert.equal((await api('/it-members',{cookie:employee})).status,403)
+  assert.equal((await api('/it-members',{cookie:admin})).status,200)
+  assert.equal((await api('/it-members/'+adminId+'/role',{method:'PATCH',cookie:admin,body:{role:'technician',reason:'Self demotion attempt'}})).status,409)
+  assert.equal((await api('/it-members/'+techId+'/role',{method:'PATCH',cookie:tech,body:{role:'administrator',reason:'Privilege escalation attempt'}})).status,403)
+  const promoted=await api('/it-members/'+techId+'/role',{method:'PATCH',cookie:admin,body:{role:'administrator',reason:'Designated backup administrator'}})
+  assert.equal(promoted.status,200,JSON.stringify(promoted.data))
+  assert.equal(promoted.data.member.role,'administrator')
+  const report=await api('/audit?limit=20&q=Test',{cookie:admin})
+  assert.equal(report.status,200)
+  assert.ok(report.data.items.some(item=>item.action==='it_role_changed'&&item.actorEmail==='admin@example.test'&&item.targetEmail==='tech@example.test'))
+  assert.equal((await api('/accounts/'+adminId+'/action',{method:'POST',cookie:admin,body:{action:'disable',reason:'Self disable attempt'}})).status,409)
+  const demoted=await api('/it-members/'+techId+'/role',{method:'PATCH',cookie:admin,body:{role:'technician',reason:'Backup role assignment complete'}})
+  assert.equal(demoted.status,200)
+  await assert.rejects(db.query("UPDATE users SET role='technician' WHERE id=$1",[adminId]),/last active administrator/)
+  const auditRow=(await db.query('SELECT id FROM account_activity ORDER BY id LIMIT 1')).rows[0]
+  await assert.rejects(db.query("UPDATE account_activity SET reason='tampered' WHERE id=$1",[auditRow.id]),/immutable/)
+  await assert.rejects(db.query('DELETE FROM account_activity WHERE id=$1',[auditRow.id]),/immutable/)
 })

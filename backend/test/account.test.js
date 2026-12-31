@@ -17,7 +17,9 @@ function poolAdapter(pglite, { failTokenInsert = false } = {}) {
     if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [], rowCount: 1 }
     if (!params.length && (
       sql.includes('CREATE TABLE users (') ||
-      sql.startsWith('ALTER TABLE users ADD COLUMN account_state')
+      sql.startsWith('ALTER TABLE users ADD COLUMN account_state') ||
+      sql.startsWith('ALTER TABLE users DROP CONSTRAINT users_role_check') ||
+      sql.startsWith('CREATE FUNCTION protect_last_active_administrator')
     )) {
       await pglite.exec(sql)
       return { rows: [], rowCount: 0 }
