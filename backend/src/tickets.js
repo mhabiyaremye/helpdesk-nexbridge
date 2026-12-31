@@ -145,7 +145,7 @@ async function notifyTechnicians(db,id,title,message) {
 function ticketRoutes(pool) {
   const router=express.Router()
   router.get('/technicians',requireRole('technician'),async(req,res)=>{
-    res.json((await pool.query("SELECT id,name,email,role FROM users WHERE role='technician' AND active AND password_hash IS NOT NULL ORDER BY name")).rows)
+    res.json((await pool.query("SELECT id,name,email,role FROM users WHERE role IN ('technician','administrator') AND active AND password_hash IS NOT NULL ORDER BY name")).rows)
   })
   router.get('/tickets',async(req,res)=>{
     const user=/** @type {Express.User} */ (req.user)

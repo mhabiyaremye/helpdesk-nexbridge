@@ -194,6 +194,9 @@ test('manual IT recovery creates a persistent request without email and revokes 
 })
 
 test('administrator RBAC, self-protection, last-admin guard and immutable audit reporting',async()=>{
+  assert.equal((await api('/tickets',{cookie:admin})).status,200)
+  assert.equal((await api('/tickets/'+ticket.id,{cookie:admin})).status,200)
+  assert.ok((await api('/technicians',{cookie:admin})).data.some(member=>member.id===adminId&&member.role==='administrator'))
   assert.equal((await api('/it-members',{cookie:tech})).status,403)
   assert.equal((await api('/it-members',{cookie:employee})).status,403)
   assert.equal((await api('/it-members',{cookie:admin})).status,200)
