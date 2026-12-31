@@ -1,0 +1,42 @@
+name: Production database migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_target:
+        description: Confirm that the protected production database is the intended target
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helpdesk-production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production_target == true
+    runs-on: ubuntu-latest
+    environment: production-migrations
+    env:
+      NODE_ENV: production
+      MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
+      APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
+    steps:
+      - name: Check out the approved main revision
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+      - name: Build the migration runner
+        run: npm run build --prefix backend
+      - name: Apply and verify database migrations
+        run: npm run migrate:run --prefix backend

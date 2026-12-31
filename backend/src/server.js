@@ -2,7 +2,7 @@ require('dotenv').config()
 const express=require('express')
 const path=require('node:path')
 const fs=require('node:fs')
-const { createPool, createMigrationPool, migrate, verifyRuntimeRole }=require('./db')
+const { createPool, verifyRuntimeRole }=require('./db')
 const { authRoutes, error, limit }=require('./auth')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
@@ -63,25 +63,39 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
 }
 
 /**
- * Run migrations and start the production HTTP listener.
- * The returned PostgreSQL pool is closable; test adapters are only passed to createApp.
+ * Start the HTTP application using only the least-privilege runtime database role.
+ * Database migrations are executed by the separately authorized release workflow.
+ * @param {{
+ *   env?: NodeJS.ProcessEnv,
+ *   createPoolFn?: () => ClosableDatabasePool,
+ *   verifyRuntimeRoleFn?: typeof verifyRuntimeRole,
+ *   createAppFn?: typeof createApp,
+ *   createMailerFn?: typeof createMailer,
+ *   registerSignalHandlers?: boolean,
+ *   log?: (message: string) => void
+ * }} [options]
  * @returns {Promise<void>}
  */
-async function start() {
-  const migrationPool=createMigrationPool()
+async function start(options={}) {
+  const env=options.env||process.env
+  const pool=/** @type {ClosableDatabasePool} */ ((options.createPoolFn||createPool)())
   try {
-    await migrate(migrationPool)
-  } finally {
-    await migrationPool.end()
+    await (options.verifyRuntimeRoleFn||verifyRuntimeRole)(pool,env.APP_DB_ROLE)
+    const secure=env.NODE_ENV==='production'
+    const app=(options.createAppFn||createApp)(pool,{
+      origin:env.APP_ORIGIN,
+      secure,
+      mail:(options.createMailerFn||createMailer)(),
+      serveFrontend:secure
+    })
+    const server=app.listen(Number(env.PORT||3000),'0.0.0.0',()=> (options.log||console.log)('HelpDesk API listening.'))
+    if(options.registerSignalHandlers!==false) {
+      for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
+    }
+  } catch(err) {
+    await pool.end()
+    throw err
   }
-  const pool=/** @type {ClosableDatabasePool} */ (createPool())
-  try {
-    await verifyRuntimeRole(pool)
-    const secure=process.env.NODE_ENV==='production'
-    const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure})
-    const server=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('HelpDesk API listening.'))
-    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
-  } catch(err){await pool.end();throw err}
 }
 if(require.main===module) start().catch(err=>{console.error('Startup failed:',err.message);process.exitCode=1})
-module.exports={createApp}
+module.exports={createApp,start}

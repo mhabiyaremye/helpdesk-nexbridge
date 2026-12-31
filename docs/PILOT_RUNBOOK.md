@@ -71,15 +71,44 @@ Signed-in users can change their own password under My account, which revokes ex
 
 ## Release preparation
 
-Use a dedicated database and same-origin HTTPS application. Server startup applies the versioned migrations through the dedicated migration role; the runtime role must not own the schema or have DDL privileges. Configure environment variables directly in the hosting dashboard, never in source control. Build command from repository root:
+Use a dedicated database and same-origin HTTPS application. The web service must never run migrations or receive the migration credential. Production migrations run as a separate, manually approved GitHub Actions release operation.
+
+### One-time GitHub release configuration
+
+1. In GitHub repository settings, create an environment named `production-migrations`.
+2. Restrict that environment to the `main` branch and configure a required reviewer/approval gate where supported by the repository plan and policy.
+3. Add the environment secret `MIGRATOR_DATABASE_URL` containing the dedicated PostgreSQL migration-role connection string. Add the environment variable `APP_DB_ROLE` containing the exact PostgreSQL role name used by the web service's `DATABASE_URL`.
+4. Keep the migration role separate from the runtime role. It must have the authority needed to apply schema migrations and grant the intended runtime privileges. Never place its connection string in Render, repository files, workflow logs or ordinary GitHub repository secrets.
+
+### Controlled migration release
+
+From GitHub Actions, manually run **Production database migrations** against the `main` branch and explicitly enable the production-target confirmation input. The workflow checks out the selected `main` revision, installs backend dependencies, compiles the migration CLI, and runs `npm run migrate:run --prefix backend`. The migration CLI fails the job on any migration error and closes its database pool. Concurrent release runs are serialized.
+
+**Do not deploy the web service unless this workflow completed successfully for the exact `main` commit you intend to deploy.** A failed or skipped workflow is a release blocker. Review the workflow run and commit SHA before proceeding. This workflow changes the database only when an authorized operator manually starts it and the protected environment permits it; it is not part of normal CI or application startup.
+
+### Render web service configuration
+
+The Render web service receives only:
+
+- `NODE_ENV=production`
+- `APP_ORIGIN` set to the deployed HTTPS origin, without a trailing slash
+- `DATABASE_URL` using the least-privilege runtime database role
+- `APP_DB_ROLE` set to the exact PostgreSQL role name authenticated by `DATABASE_URL`
+- The approved SMTP settings, if a reachable and authorized sender has been configured
+
+Do **not** configure `MIGRATOR_DATABASE_URL` on the Render web service. The web process verifies PostgreSQL `current_user` against `APP_DB_ROLE` before opening its HTTP listener. It does not apply migrations. The runtime role must not own the schema or have DDL privileges.
+
+Set the Render build command to:
 
 ```bash
-npm ci --prefix frontend --include=dev && npm run build --prefix frontend && npm ci --prefix backend && npm run build --prefix backend && npm prune --prefix backend --omit=dev
+npm ci --prefix frontend --include=dev && npm run build --prefix frontend && npm ci --prefix backend --include=dev && npm run build --prefix backend && npm prune --prefix backend --omit=dev
 ```
 
-The backend build deliberately installs development dependencies first because TypeScript is a build-time dependency, compiles the backend into `backend/dist`, then removes development dependencies from the runtime installation. The production start command is `npm start --prefix backend`, which runs the compiled `dist/server.js`; do not start the production service from `src/server.js`.
+The backend build deliberately installs development dependencies because TypeScript is a build-time dependency, compiles the backend into `backend/dist`, then removes development dependencies from the runtime installation. The production start command is `npm start --prefix backend`, which runs the compiled `dist/server.js`; do not start production from `src/server.js`. The existing Render dashboard build command must be reviewed and updated to this command before the next manual deployment; do not assume a repository change updates dashboard-managed service settings. Auto-deploy remains disabled so a push or merge does not deploy unexpectedly.
 
-Set `NODE_ENV=production`, `APP_ORIGIN` to the deployed HTTPS origin (without trailing slash), `DATABASE_URL` to a least-privilege runtime database role, and `MIGRATOR_DATABASE_URL` to a separate migration role with the required schema-change privileges. Set `APP_DB_ROLE` to the exact PostgreSQL role name used by `DATABASE_URL`. Production startup requires both `MIGRATOR_DATABASE_URL` and `APP_DB_ROLE`, applies migrations using the migration connection, grants the runtime role schema usage, DML access to existing tables, sequence access and matching default privileges for future tables/sequences, then opens the runtime connection and verifies that PostgreSQL `current_user` exactly matches `APP_DB_ROLE` before the HTTP listener starts. If the configured role is missing in production or the authenticated role differs, startup fails and closes the runtime pool. The migration role must own existing objects or have authority to grant these privileges. Never give the runtime role migration privileges. Configure both connection strings with TLS and store them only in the hosting dashboard. Set SMTP configuration only if an authorized reachable sender exists; an approved HTTPS email sender is a recommended later enhancement. Express serves both the frontend build and the API. Production cookies are Secure and HttpOnly. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
+The standalone local migration command remains `npm run migrate` (builds then runs the CLI). The production workflow uses `npm run migrate:run` after its explicit build step. Local development may reuse `DATABASE_URL` when `MIGRATOR_DATABASE_URL` is unset. Store real credentials only in the relevant protected environment/dashboard secret stores, and use TLS for database connections.
+
+Express serves both the frontend build and API. Production cookies are Secure and HttpOnly. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
 
 ## Verification
 
