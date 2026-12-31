@@ -40,6 +40,7 @@ async function createDatabase(options) {
   const pglite = new PGlite()
   const pool = poolAdapter(pglite, options)
   await migrate(pool)
+  await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Technician','it@example.test','technician','password-hash')")
   return { pglite, pool }
 }
 
@@ -57,7 +58,7 @@ async function insertUser(pglite, {
 }
 
 const validArgs = ['disable', ' EMPLOYEE@example.test ']
-const env = { APP_ORIGIN: 'https://helpdesk.example.test' }
+const env = { APP_ORIGIN: 'https://helpdesk.example.test', ACCOUNT_ACTOR_EMAIL: 'it@example.test', ACCOUNT_ACTION_REASON: 'Verified support request' }
 
 test('account arguments normalize email and reject invalid actions or addresses', () => {
   assert.deepEqual(validateAccountArguments(validArgs), {

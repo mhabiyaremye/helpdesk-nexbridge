@@ -6,12 +6,12 @@ const {migrate}=require('../src/db')
 const {Pool}=require('pg')
 const {hashPassword,token,hashToken}=require('../src/security')
 const origin='http://localhost:5173'
-let db,server,url,fixturePool,employee,tech,other,employeeId,techId,otherId,ticket,notices
+let db,server,url,fixturePool,employee,tech,admin,other,employeeId,techId,adminId,otherId,ticket,notices
 const emails=[]
 function poolAdapter(pglite) {
   const query=async(sql,params=[])=>{
     if(sql.startsWith('SELECT pg_advisory_xact_lock')) return {rows:[],rowCount:1}
-    if(!params.length&&(sql.includes('CREATE TABLE users (')||sql.startsWith('ALTER TABLE users ADD COLUMN account_state'))) {await pglite.exec(sql);return {rows:[],rowCount:0}}
+    if(!params.length&&(sql.includes('CREATE TABLE users (')||sql.startsWith('ALTER TABLE users ADD COLUMN account_state')||sql.startsWith('ALTER TABLE users DROP CONSTRAINT users_role_check')||sql.startsWith('CREATE FUNCTION protect_last_active_administrator'))) {await pglite.exec(sql);return {rows:[],rowCount:0}}
     const result=await pglite.query(sql,params)
     return {rows:result.rows,rowCount:result.rows.length || result.affectedRows || 0}
   }
@@ -34,15 +34,16 @@ before(async()=>{
   await migrate(pool)
   const hash=await hashPassword(password)
   const ids=[]
-  for(const [name,email,role] of [['Test Employee','employee@example.test','employee'],['Test Technician','tech@example.test','technician'],['Other Employee','other@example.test','employee']]){
+  for(const [name,email,role] of [['Test Employee','employee@example.test','employee'],['Test Technician','tech@example.test','technician'],['Test Administrator','admin@example.test','administrator'],['Other Employee','other@example.test','employee']]){
     const r=await pool.query('INSERT INTO users(name,email,role,password_hash) VALUES ($1,$2,$3,$4) RETURNING id',[name,email,role,hash]);ids.push(r.rows[0].id)
   }
-  ;[employeeId,techId,otherId]=ids
+  ;[employeeId,techId,adminId,otherId]=ids
   const app=createApp(pool,{origin,mail:async(...args)=>{emails.push(args)}})
   server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve))
   url='http://127.0.0.1:'+server.address().port
   ;({cookie:employee}=await login('employee@example.test'))
   ;({cookie:tech}=await login('tech@example.test'))
+  ;({cookie:admin}=await login('admin@example.test'))
   ;({cookie:other}=await login('other@example.test'))
 })
 after(async()=>{if(server)await new Promise(resolve=>server.close(resolve));if(db){if(process.env.TEST_DATABASE_URL)await db.end();else await db.close()}})
@@ -135,10 +136,10 @@ test('public employee registration cannot grant privileges; IT approval and acti
   assert.equal((await api('/auth/activate',{method:'POST',body:{token:raw,password}})).status,200)
   assert.equal((await api('/auth/activate',{method:'POST',body:{token:raw,password}})).status,400)
   const account=await login(email);assert.equal(account.user.role,'employee')
-  assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'disable'}})).status,200)
+  assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'disable',reason:'Employee left the organisation'}})).status,200)
   assert.equal((await api('/auth/me',{cookie:account.cookie})).status,401)
   assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
-  assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'enable',identityVerified:true}})).status,200)
+  assert.equal((await api(act,{method:'POST',cookie:tech,body:{action:'enable',identityVerified:true,reason:'Employee return approved'}})).status,200)
   assert.equal((await login(email)).user.role,'employee')
   const events=(await api('/accounts/'+found.id+'/activity',{cookie:tech})).data.map(a=>a.action)
   for(const action of ['registered','approved','activated','disabled','enabled'])assert.ok(events.includes(action))
@@ -147,11 +148,11 @@ test('rejected account remains inaccessible; duplicate requests do not reopen it
   const email='rejected@example.test'
   assert.equal((await api('/auth/register',{method:'POST',body:{name:'Rejected employee',email}})).status,202)
   const account=(await api('/accounts',{cookie:tech})).data.find(a=>a.email===email)
-  assert.equal((await api('/accounts/'+account.id+'/action',{method:'POST',cookie:tech,body:{action:'reject'}})).status,200)
+  assert.equal((await api('/accounts/'+account.id+'/action',{method:'POST',cookie:tech,body:{action:'reject',reason:'Request could not be verified'}})).status,200)
   assert.equal((await api('/auth/register',{method:'POST',body:{name:'Try again',email}})).status,202)
   assert.equal((await api('/accounts',{cookie:tech})).data.find(a=>a.id===account.id).status,'rejected')
   assert.equal((await api('/auth/login',{method:'POST',body:{email,password}})).status,401)
-  assert.equal((await api('/accounts/'+account.id+'/action',{method:'POST',cookie:tech,body:{action:'reconsider',identityVerified:true}})).status,200)
+  assert.equal((await api('/accounts/'+account.id+'/action',{method:'POST',cookie:tech,body:{action:'reconsider',identityVerified:true,reason:'Employee supplied the missing verification'}})).status,200)
   assert.equal((await api('/accounts',{cookie:tech})).data.find(a=>a.id===account.id).status,'pending')
 })
 test('manual IT recovery creates a persistent request without email and revokes sessions',async()=>{
