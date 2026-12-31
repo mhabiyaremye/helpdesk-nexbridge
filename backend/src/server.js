@@ -6,11 +6,12 @@ const { createPool, createMigrationPool, migrate, verifyRuntimeRole }=require('.
 const { authRoutes, error, limit }=require('./auth')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
-const { createMailer }=require('./mailer')
+const mailerModule=path.basename(__dirname)==='dist'?'./mailer.js':'./mailer.ts'
+const { createMailer }=require(mailerModule)
 
 /**
  * @typedef {import('./db').DatabasePool} DatabasePool
- * @typedef {(to: string, subject: string, text: string) => Promise<import('nodemailer').SentMessageInfo>} Mailer
+ * @typedef {import('./types/mailer').Mailer} Mailer
  * @typedef {DatabasePool & { end: () => Promise<void> }} ClosableDatabasePool
  */
 

@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { createMailer } = require('../src/mailer')
+const { createMailer } = require('../dist/mailer.js')
 
 test('mailer remains disabled when required SMTP settings are missing', () => {
   assert.equal(createMailer({ SMTP_FROM: 'helpdesk@example.test' }), null)
