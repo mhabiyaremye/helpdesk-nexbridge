@@ -7,7 +7,7 @@ const {
   runAccountAction,
   validateAccountArguments,
   validateAppOrigin,
-} = require('../src/account')
+} = require('../dist/account.js')
 
 function poolAdapter(pglite, { failTokenInsert = false } = {}) {
   const query = async (sql, params = []) => {

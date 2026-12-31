@@ -1,29 +1,54 @@
 require('dotenv').config()
 
-const { createPool, transaction } = require('./db')
-const { validEmail, token, hashToken } = require('./security')
-const { audit } = require('./account-lifecycle')
+interface AccountQueryResult {
+  rows: Array<Record<string, unknown>>
+  rowCount: number | null
+}
+
+interface AccountClient {
+  query(sql: string, params?: unknown[]): Promise<AccountQueryResult>
+  release(): void
+}
+
+interface AccountPool {
+  query(sql: string, params?: unknown[]): Promise<AccountQueryResult>
+  connect(): Promise<AccountClient>
+  end(): Promise<void>
+}
+
+type AccountAction = 'disable' | 'enable' | 'recover'
+
+interface AccountOptions {
+  createPoolFn?: () => AccountPool
+  tokenFn?: () => string
+  hashTokenFn?: (value: string) => string
+  env?: NodeJS.ProcessEnv
+}
+
+interface AccountResult {
+  action: AccountAction
+  url: string | null
+}
 
 const USAGE = 'Usage: npm run account -- disable|enable|recover email@example.com'
 
-/**
- * @typedef {import('./db').DatabasePool & { end: () => Promise<void> }} AccountPool
- */
-
-/**
- * @typedef {object} AccountOptions
- * @property {() => AccountPool} [createPoolFn]
- * @property {() => string} [tokenFn]
- * @property {(value: string) => string} [hashTokenFn]
- * @property {NodeJS.ProcessEnv} [env]
- */
+const { createPool, transaction } = require('./db') as {
+  createPool: () => AccountPool
+  transaction<T>(pool: AccountPool, fn: (db: AccountClient) => Promise<T>): Promise<T>
+}
+const { validEmail, token, hashToken } = require('./security') as {
+  validEmail(value: unknown): value is string
+  token(): string
+  hashToken(value: string): string
+}
+const { audit } = require('./account-lifecycle') as {
+  audit(db: AccountClient, userId: number, actorId: number | null, action: string): Promise<void>
+}
 
 /**
  * Validate and normalize the account-management arguments.
- * @param {string[]} argv
- * @returns {{ action: 'disable' | 'enable' | 'recover', email: string }}
  */
-function validateAccountArguments(argv) {
+function validateAccountArguments(argv: string[]): { action: AccountAction; email: string } {
   const [action, rawEmail] = argv
   const email = rawEmail?.trim().toLowerCase()
 
@@ -39,13 +64,11 @@ function validateAccountArguments(argv) {
 
 /**
  * Require APP_ORIGIN to be one exact HTTP(S) origin.
- * @param {string | undefined} value
- * @returns {string}
  */
-function validateAppOrigin(value) {
+function validateAppOrigin(value: string | undefined): string {
   if (!value) throw new Error('APP_ORIGIN is required.')
 
-  let parsed
+  let parsed: URL
   try {
     parsed = new URL(value)
   } catch {
@@ -70,16 +93,12 @@ function validateAppOrigin(value) {
 /**
  * Apply one administrative account action.
  * Recovery links are returned only after the database transaction commits.
- *
- * @param {string[]} argv
- * @param {AccountOptions} [options]
- * @returns {Promise<{ action: 'disable' | 'enable' | 'recover', url: string | null }>}
  */
-async function runAccountAction(argv, options = {}) {
+async function runAccountAction(argv: string[], options: AccountOptions = {}): Promise<AccountResult> {
   const { action, email } = validateAccountArguments(argv)
   const env = options.env || process.env
   const origin = action === 'recover' ? validateAppOrigin(env.APP_ORIGIN) : null
-  const createPoolFn = options.createPoolFn || /** @type {() => AccountPool} */ (createPool)
+  const createPoolFn = options.createPoolFn || createPool
   const createToken = options.tokenFn || token
   const digestToken = options.hashTokenFn || hashToken
   const pool = createPoolFn()
@@ -88,12 +107,15 @@ async function runAccountAction(argv, options = {}) {
     const rawToken = action === 'recover' ? createToken() : null
 
     await transaction(pool, async db => {
-      const user = /** @type {{ id: number, active: boolean, password_hash: string | null, account_state: string } | undefined} */ (
-        (await db.query(
-          'SELECT id,active,password_hash,account_state FROM users WHERE email=$1 FOR UPDATE',
-          [email],
-        )).rows[0]
-      )
+      const user = (await db.query(
+        'SELECT id,active,password_hash,account_state FROM users WHERE email=$1 FOR UPDATE',
+        [email],
+      )).rows[0] as {
+        id: number
+        active: boolean
+        password_hash: string | null
+        account_state: string
+      } | undefined
 
       if (!user) throw new Error('Account not found.')
 
@@ -108,7 +130,7 @@ async function runAccountAction(argv, options = {}) {
         )
         await db.query(
           "INSERT INTO account_tokens(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,'reset',now()+interval '30 minutes')",
-          [digestToken(/** @type {string} */ (rawToken)), user.id],
+          [digestToken(rawToken as string), user.id],
         )
         await db.query(
           "UPDATE recovery_requests SET state='cancelled',updated_at=now() WHERE user_id=$1 AND state='issued'",
@@ -149,7 +171,7 @@ async function runAccountAction(argv, options = {}) {
 
     if (action !== 'recover') return { action, url: null }
 
-    const url = new URL('/reset-password', /** @type {string} */ (origin))
+    const url = new URL('/reset-password', origin as string)
     url.hash = 'token=' + rawToken
     return { action, url: url.href }
   } finally {
@@ -159,11 +181,8 @@ async function runAccountAction(argv, options = {}) {
 
 /**
  * CLI entry point.
- * @param {string[]} [argv]
- * @param {AccountOptions} [options]
- * @returns {Promise<void>}
  */
-async function main(argv = process.argv.slice(2), options = {}) {
+async function main(argv: string[] = process.argv.slice(2), options: AccountOptions = {}): Promise<void> {
   const result = await runAccountAction(argv, options)
 
   if (result.action === 'recover') {
@@ -176,7 +195,7 @@ async function main(argv = process.argv.slice(2), options = {}) {
 }
 
 if (require.main === module) {
-  main().catch(error => {
+  main().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : ''
     const safeMessage = message === USAGE ||
       message === 'Account not found.' ||
