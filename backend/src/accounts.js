@@ -213,6 +213,7 @@ function accountRoutes(pool, { origin }) {
         if (Number(count.rows[0]?.total) <= 1) throw error(409, 'The last active IT administrator cannot be demoted.')
       }
       await db.query('UPDATE users SET role=$1,account_updated_at=now() WHERE id=$2', [role, id])
+      await db.query('DELETE FROM sessions WHERE user_id=$1', [id])
       await audit(db, id, actor.id, 'it_role_changed', reason, { before: { role: target.role }, after: { role } })
       return { id, role }
     })

@@ -209,6 +209,7 @@ test('administrator RBAC, self-protection, last-admin guard and immutable audit 
   const promoted=await api('/it-members/'+techId+'/role',{method:'PATCH',cookie:admin,body:{role:'administrator',reason:'Designated backup administrator'}})
   assert.equal(promoted.status,200,JSON.stringify(promoted.data))
   assert.equal(promoted.data.member.role,'administrator')
+  assert.equal((await api('/auth/me',{cookie:tech})).status,401)
   const report=await api('/audit?limit=20&q=Test',{cookie:admin})
   assert.equal(report.status,200)
   assert.ok(report.data.items.some(item=>item.action==='it_role_changed'&&item.actorEmail==='admin@example.test'&&item.targetEmail==='tech@example.test'))

@@ -28,6 +28,7 @@ async function main(options: Options = {}): Promise<void> {
       )
       if (!candidate) throw new Error('The bootstrap email must belong to an active, activated technician account.')
       await db.query("UPDATE users SET role='administrator',account_updated_at=now() WHERE id=$1", [candidate.id])
+      await db.query('DELETE FROM sessions WHERE user_id=$1', [candidate.id])
       await db.query(
         "INSERT INTO account_activity(user_id,actor_id,action,reason,details) VALUES ($1,NULL,'administrator_bootstrapped',$2,$3::jsonb)",
         [candidate.id, 'Initial administrator assigned through the controlled one-time bootstrap.', JSON.stringify({ method: 'one_time_cli_bootstrap', email })]

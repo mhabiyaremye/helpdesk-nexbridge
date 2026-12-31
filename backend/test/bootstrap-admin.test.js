@@ -2,6 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { PGlite } = require('@electric-sql/pglite')
 const { migrate } = require('../src/db')
+const { hashToken } = require('../src/security')
 const { main } = require('../dist/bootstrap-admin.js')
 
 function poolAdapter(database) {
@@ -41,8 +42,12 @@ test('bootstrap requires explicit confirmation before opening the database', asy
 test('bootstrap promotes only an activated technician and is one-time', async () => {
   const { database, pool } = await setup()
   try {
+    const inserted = await database.query(
+      "INSERT INTO users(name,email,role,password_hash) VALUES ('Initial IT','it@example.test','technician','password-hash') RETURNING id",
+    )
     await database.query(
-      "INSERT INTO users(name,email,role,password_hash) VALUES ('Initial IT','it@example.test','technician','password-hash')",
+      'INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval \'1 hour\')',
+      [hashToken('bootstrap-existing-session'), inserted.rows[0].id],
     )
     let logged = ''
     await main({
