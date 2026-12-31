@@ -6,7 +6,8 @@ const { createPool, createMigrationPool, migrate, verifyRuntimeRole }=require('.
 const { authRoutes, error, limit }=require('./auth')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
-const { createMailer }=require('./mailer')
+const mailerModule=path.basename(__dirname)==='dist'?'./mailer.js':'./mailer.ts'
+const { createMailer }=require(mailerModule)
 
 /**
  * @typedef {import('./db').DatabasePool} DatabasePool
