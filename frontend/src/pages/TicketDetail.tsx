@@ -50,7 +50,7 @@ function Conversation({ user, ticket }: { user: User; ticket: Ticket }) {
   return <section className="panel">
     <div className="panel-heading"><div><h2>Ticket conversation</h2><p>Updates shared between the employee and IT.</p></div><MessageSquare size={20} className="text-blue-600" /></div>
     <div className="conversation-body">
-      {ticket.comments.length ? ticket.comments.map(comment => <article className="comment-item" key={comment.id}><div className="comment-avatar"><UserRound size={17} /></div><div><div className="comment-heading"><strong>{comment.author.name}</strong><span className="comment-role">{comment.author.role === 'technician' ? 'IT Technician' : 'Employee'}</span></div><small>{formatDateTime(comment.createdAt)}</small><p>{comment.message}</p></div></article>) : <p className="form-hint">No conversation updates yet.</p>}
+      {ticket.comments.length ? ticket.comments.map(comment => <article className="comment-item" key={comment.id}><div className="comment-avatar"><UserRound size={17} /></div><div><div className="comment-heading"><strong>{comment.author.name}</strong><span className="comment-role">{comment.author.role === 'administrator' ? 'IT Administrator' : comment.author.role === 'technician' ? 'IT Technician' : 'Employee'}</span></div><small>{formatDateTime(comment.createdAt)}</small><p>{comment.message}</p></div></article>) : <p className="form-hint">No conversation updates yet.</p>}
       <form className="comment-form" onSubmit={submit}>
         <label htmlFor="ticket-comment">Add a ticket update</label>
         <textarea id="ticket-comment" rows={3} maxLength={1000} required value={message} onChange={e => setMessage(e.target.value)} placeholder="Share a follow-up or troubleshooting update." />
@@ -94,7 +94,7 @@ export default function TicketDetail() {
         <section className="panel"><div className="form-section"><h2>Ticket information</h2><dl className="details-list">
           <dt>Status</dt><dd><Status value={t.status} /></dd><dt>Priority</dt><dd><PriorityBadge value={t.priority} /></dd><dt>Issue category</dt><dd>{t.category}</dd><dt>Affected device</dt><dd>{t.deviceType}</dd><dt>Location</dt><dd>{t.location || 'Not specified'}</dd><dt>Assigned technician</dt><dd>{t.assignedTo?.name ?? 'Unassigned'}</dd><dt>Updated</dt><dd>{formatDateTime(t.updatedAt)}</dd>
         </dl></div></section>
-        {user.role === 'technician' && <TechnicianForm key={t.id} ticket={t} user={user} />}
+        {user.role !== 'employee' && <TechnicianForm key={t.id} ticket={t} user={user} />}
       </div>
     </div>
   </>

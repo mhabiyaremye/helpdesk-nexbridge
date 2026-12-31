@@ -7,6 +7,8 @@ import NewTicket from '@/pages/NewTicket'
 import TicketDetail from '@/pages/TicketDetail'
 import Notifications from '@/pages/Notifications'
 import Accounts from '@/pages/Accounts'
+import AuditLog from '@/pages/AuditLog'
+import ITMembers from '@/pages/ITMembers'
 import Profile from '@/pages/Profile'
 export default function App() {
   return <Routes>
@@ -23,6 +25,8 @@ export default function App() {
       <Route path="/tickets/:id" element={<TicketDetail/>}/>
       <Route path="/notifications" element={<Notifications/>}/>
       <Route path="/accounts" element={<Accounts/>}/>
+      <Route path="/audit" element={<AuditLog/>}/>
+      <Route path="/it-members" element={<ITMembers/>}/>
       <Route path="/profile" element={<Profile/>}/>
     </Route>
     <Route path="*" element={<Navigate to="/login" replace/>}/>

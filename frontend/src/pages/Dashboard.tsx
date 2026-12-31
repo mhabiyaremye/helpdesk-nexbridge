@@ -101,7 +101,7 @@ function TechnicianDashboard({ tickets }: { tickets: Ticket[] }) {
 export default function Dashboard() {
   const user = useOutletContext<User>()
   const query = useTickets(user)
-  const technician = user.role === 'technician'
+  const technician = user.role !== 'employee'
   return <>
     <div className="page-intro">
       <div>
