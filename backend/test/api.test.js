@@ -47,6 +47,14 @@ before(async()=>{
   ;({cookie:other}=await login('other@example.test'))
 })
 after(async()=>{if(server)await new Promise(resolve=>server.close(resolve));if(db){if(process.env.TEST_DATABASE_URL)await db.end();else await db.close()}})
+test('login rate limits isolate identities behind the same office IP',async()=>{
+  for(let attempt=0;attempt<10;attempt++){
+    assert.equal((await api('/auth/login',{method:'POST',body:{email:'unknown-throttle@example.test',password:'incorrect-passphrase'}})).status,401)
+  }
+  assert.equal((await api('/auth/login',{method:'POST',body:{email:'unknown-throttle@example.test',password:'incorrect-passphrase'}})).status,429)
+  assert.equal((await api('/auth/login',{method:'POST',body:{email:'tech@example.test',password}})).status,200)
+})
+
 test('session identity is server-assigned and cross-origin writes are blocked',async()=>{
   assert.equal((await api('/auth/me')).status,401)
   const r=await api('/auth/me',{cookie:employee});assert.equal(r.data.role,'employee');assert.equal(r.data.id,employeeId);assert.equal(r.data.password_hash,undefined)
