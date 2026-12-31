@@ -234,7 +234,7 @@ test('token persistence failure rolls back the newly inserted account', async ()
   const pool = poolAdapter(pglite, { failTokenInsert: true })
   await migrate(pool)
   try {
-    await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Technician','it@example.test','technician','password-hash')")
+    await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Administrator','it@example.test','administrator','password-hash')")
     await assert.rejects(
       runInvitation(validArgs, {
         env,

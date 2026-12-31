@@ -58,7 +58,7 @@ test('bootstrap promotes only an activated technician and is one-time', async ()
     })
     const user = (await database.query("SELECT role,active FROM users WHERE email='it@example.test'")).rows[0]
     assert.deepEqual(user, { role: 'administrator', active: true })
-    assert.equal((await database.query('SELECT id FROM sessions WHERE user_id=$1', [inserted.rows[0].id])).rows.length, 0)
+    assert.equal((await database.query('SELECT token_hash FROM sessions WHERE user_id=$1', [inserted.rows[0].id])).rows.length, 0)
     assert.match(logged, /Initial IT/)
     const event = (await database.query("SELECT actor_id,action,reason,details FROM account_activity WHERE user_id=(SELECT id FROM users WHERE email='it@example.test')")).rows[0]
     assert.equal(event.actor_id, null)

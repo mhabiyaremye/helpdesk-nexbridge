@@ -221,7 +221,7 @@ test('administrator RBAC, self-protection, last-admin guard and immutable audit 
   const report=await api('/audit?limit=20&q=Test',{cookie:admin})
   assert.equal(report.status,200)
   assert.ok(report.data.items.some(item=>item.action==='it_role_changed'&&item.actorEmail==='admin@example.test'&&item.targetEmail==='tech@example.test'))
-  assert.equal((await api('/accounts/'+adminId+'/action',{method:'POST',cookie:admin,body:{action:'disable',reason:'Self disable attempt'}})).status,404)
+  assert.equal((await api('/accounts/'+adminId+'/action',{method:'POST',cookie:admin,body:{action:'disable',reason:'Self disable attempt'}})).status,409)
   const demoted=await api('/it-members/'+techId+'/role',{method:'PATCH',cookie:admin,body:{role:'technician',reason:'Backup role assignment complete'}})
   assert.equal(demoted.status,200)
   await assert.rejects(db.query("UPDATE users SET role='technician' WHERE id=$1",[adminId]),/last active administrator/)
