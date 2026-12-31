@@ -2,7 +2,7 @@ require('dotenv').config()
 interface QueryResult { rows: Array<Record<string, unknown>>; rowCount: number | null }
 interface Client { query(sql: string, params?: unknown[]): Promise<QueryResult>; release(): void }
 interface Pool { query(sql: string, params?: unknown[]): Promise<QueryResult>; connect(): Promise<Client>; end(): Promise<void> }
-interface Options { createPoolFn?: () => Pool; env?: NodeJS.ProcessEnv; log?: (message: string) => void }
+interface Options { createPoolFn?: () => Pool; env?: NodeJS.ProcessEnv; log?: (message: string) => void; confirm?: boolean }
 const { createPool, transaction } = require('./db') as {
   createPool: () => Pool
   transaction<T>(pool: Pool, fn: (db: Client) => Promise<T>): Promise<T>
@@ -12,6 +12,9 @@ const { validEmail } = require('./security') as { validEmail(value: unknown): va
 /** Assign the first administrator to an already activated technician. Never runs at server startup. */
 async function main(options: Options = {}): Promise<void> {
   const env = options.env || process.env
+  if (!options.confirm && !process.argv.includes('--confirm-initial-admin')) {
+    throw new Error('Explicit confirmation required: pass --confirm-initial-admin.')
+  }
   const email = env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase()
   if (!validEmail(email)) throw new Error('Set ADMIN_BOOTSTRAP_EMAIL to the verified initial IT account email.')
   const pool = (options.createPoolFn || createPool)()
