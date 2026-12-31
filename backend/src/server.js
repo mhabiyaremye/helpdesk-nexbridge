@@ -11,7 +11,7 @@ const { createMailer }=require(mailerModule)
 
 /**
  * @typedef {import('./db').DatabasePool} DatabasePool
- * @typedef {import('./mailer').Mailer} Mailer
+ * @typedef {import('./types/mailer').Mailer} Mailer
  * @typedef {DatabasePool & { end: () => Promise<void> }} ClosableDatabasePool
  */
 
