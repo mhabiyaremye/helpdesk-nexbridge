@@ -144,7 +144,7 @@ describe('authenticated HelpDesk interface',()=>{
   })
   it('technician cannot navigate to employee account administration or see privileged links',async()=>{
     const {mock}=setup('/accounts',technician)
-    expect(await screen.findByRole('heading',{name:'All tickets'})).toBeInTheDocument()
+    expect(await screen.findByRole('heading',{name:'Welcome, Jordan'})).toBeInTheDocument()
     expect(screen.queryByRole('link',{name:'Employee accounts'})).not.toBeInTheDocument()
     expect(screen.queryByRole('link',{name:'Audit report'})).not.toBeInTheDocument()
     expect(mock.mock.calls.some(c=>c[0]==='/api/accounts')).toBe(false)
