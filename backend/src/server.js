@@ -10,7 +10,7 @@ const { createMailer }=require('./mailer')
 
 /**
  * @typedef {import('./db').DatabasePool} DatabasePool
- * @typedef {(to: string, subject: string, text: string) => Promise<import('nodemailer').SentMessageInfo>} Mailer
+ * @typedef {import('./mailer').Mailer} Mailer
  * @typedef {DatabasePool & { end: () => Promise<void> }} ClosableDatabasePool
  */
 
