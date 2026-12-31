@@ -272,6 +272,16 @@ test('first IT invitation requires explicit bootstrap confirmation and is audite
     assert.equal(event.actor_id, null)
     assert.equal(event.action, 'invited')
     assert.match(event.reason, /one-time bootstrap/)
+    await assert.rejects(runInvitation(['technician','second-it@example.test','Second IT'], {
+      env: {
+        APP_ORIGIN: 'https://helpdesk.example.test',
+        INITIAL_IT_BOOTSTRAP_EMAIL: 'second-it@example.test',
+        INITIAL_IT_BOOTSTRAP_CONFIRM: 'true',
+      },
+      createPoolFn: () => pool,
+      createMailerFn: () => null,
+    }), /no IT account exists/)
+    assert.equal((await pglite.query("SELECT id FROM users WHERE email='second-it@example.test'")).rows.length, 0)
   } finally { await pglite.close() }
 })
 

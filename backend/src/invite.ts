@@ -72,7 +72,7 @@ async function runInvitation(argv: string[], options: InviteOptions = {}): Promi
     const rawToken = token()
     await transaction(pool, async db => {
       await db.query('SELECT pg_advisory_xact_lock(12732613)')
-      const activeIT = await db.query("SELECT id FROM users WHERE role IN ('technician','administrator') AND active=true LIMIT 1")
+      const existingIT = await db.query("SELECT id FROM users WHERE role IN ('technician','administrator') LIMIT 1")
       let actorId: number | null = null
       let auditReason = reason
       if (actorEmail) {
@@ -83,7 +83,7 @@ async function runInvitation(argv: string[], options: InviteOptions = {}): Promi
         if (!actor) throw new Error('The acting account must be an active, activated IT member.')
         actorId = actor.id
       } else {
-        if (activeIT.rowCount) throw new Error('Initial IT bootstrap invitation is allowed only when no active IT member exists.')
+        if (existingIT.rowCount) throw new Error('Initial IT bootstrap invitation is allowed only when no IT account exists.')
         auditReason = 'Initial IT member invitation through the explicit one-time bootstrap.'
       }
 
