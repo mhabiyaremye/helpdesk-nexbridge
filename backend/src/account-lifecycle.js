@@ -1,12 +1,18 @@
 const { token, hashToken } = require('./security')
 
-/** @typedef {object} LifecycleDatabase
+/**
+ * @typedef {object} LifecycleDatabase
  * @property {(sql: string, params?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>>, rowCount: number | null }>} query
  */
 
-/** Append an immutable account audit event inside the caller's transaction.
- * @param {LifecycleDatabase} db @param {number} userId @param {number | null} actorId
- * @param {string} action @param {string} [reason] @param {Record<string, unknown>} [details]
+/**
+ * Append an immutable account audit event inside the caller's transaction.
+ * @param {LifecycleDatabase} db
+ * @param {number} userId
+ * @param {number | null} actorId
+ * @param {string} action
+ * @param {string} [reason]
+ * @param {Record<string, unknown>} [details]
  * @returns {Promise<void>}
  */
 async function audit(db, userId, actorId, action, reason = '', details = {}) {
@@ -16,9 +22,13 @@ async function audit(db, userId, actorId, action, reason = '', details = {}) {
   )
 }
 
-/** Issue a single-use activation or password-reset link. Only the token digest is persisted.
- * @param {LifecycleDatabase} db @param {number} userId @param {'invite' | 'reset'} purpose
- * @param {string} origin @returns {Promise<{ url: string, expiresAt: Date | string }>}
+/**
+ * Issue a single-use activation or password-reset link. Only the token digest is persisted.
+ * @param {LifecycleDatabase} db
+ * @param {number} userId
+ * @param {'invite' | 'reset'} purpose
+ * @param {string} origin
+ * @returns {Promise<{ url: string, expiresAt: Date | string }>}
  */
 async function issueLink(db, userId, purpose, origin) {
   const raw = token()
