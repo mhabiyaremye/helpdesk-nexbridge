@@ -91,25 +91,26 @@ async function start(options={}) {
       mail:(options.createMailerFn||createMailer)(),
       serveFrontend:secure
     })
-    server=app.listen(Number(env.PORT||3000),'0.0.0.0',()=>log('HelpDesk API listening.'))
+    const listeningServer=app.listen(Number(env.PORT||3000),'0.0.0.0',()=>log('HelpDesk API listening.'))
+    server=listeningServer
     /** @type {Promise<void>} */
     const listening= new Promise((resolve,reject)=>{
       const onListening=()=>{
-        server.removeListener('error',onStartupError)
+        listeningServer.removeListener('error',onStartupError)
         resolve(undefined)
       }
       const onStartupError=err=>{
-        server.removeListener('listening',onListening)
+        listeningServer.removeListener('listening',onListening)
         reject(err)
       }
-      server.once('listening',onListening)
-      server.once('error',onStartupError)
+      listeningServer.once('listening',onListening)
+      listeningServer.once('error',onStartupError)
     })
     await listening
     // Keep a handler after startup so later server errors do not become unhandled events.
-    server.on('error',()=>log('HTTP server encountered an error.'))
+    listeningServer.on('error',()=>log('HTTP server encountered an error.'))
     if(options.registerSignalHandlers!==false) {
-      for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
+      for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>listeningServer.close(()=>pool.end()))
     }
   } catch(err) {
     if(server) {
