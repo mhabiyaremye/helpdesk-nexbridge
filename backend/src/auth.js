@@ -17,10 +17,9 @@ function error(status, message) { return Object.assign(new Error(message), { sta
  */
 
 /**
- * Create a typed Express rate-limit middleware.
- * @param {number} max
- * @param {number} windowMs
- * @returns {import('express').RequestHandler}
+ * Resolve a rate-limit key using the authenticated account where available.
+ * @param {import('express').Request} req
+ * @returns {string}
  */
 function requestRateKey(req) {
   if (req.user && Number.isSafeInteger(req.user.id)) return 'user:' + req.user.id
@@ -48,15 +47,21 @@ function limit(max, windowMs) {
  * @param {number} windowMs
  * @returns {import('express').RequestHandler}
  */
+/**
+ * @param {import('express').Request} req
+ * @returns {string}
+ */
+function emailRateKey(req) {
+  const raw = req.body && typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : ''
+  const identity = validEmail(raw) ? hashToken(raw) : 'invalid'
+  return 'identity:' + identity + ':ip:' + ipKeyGenerator(req.ip || '127.0.0.1')
+}
+
 function limitByEmail(max, windowMs) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: req => {
-      const raw = req.body && typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : ''
-      const identity = validEmail(raw) ? hashToken(raw) : 'invalid'
-      return 'identity:' + identity + ':ip:' + ipKeyGenerator(req.ip || '127.0.0.1')
-    },
+    keyGenerator: emailRateKey,
   })
 }
 
@@ -65,14 +70,20 @@ function limitByEmail(max, windowMs) {
  * @param {number} windowMs
  * @returns {import('express').RequestHandler}
  */
+/**
+ * @param {import('express').Request} req
+ * @returns {string}
+ */
+function tokenRateKey(req) {
+  const raw = req.body && req.body.token
+  return 'token:' + (validToken(raw) ? hashToken(raw) : 'invalid') + ':ip:' + ipKeyGenerator(req.ip || '127.0.0.1')
+}
+
 function limitByToken(max, windowMs) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: req => {
-      const raw = req.body && req.body.token
-      return 'token:' + (validToken(raw) ? hashToken(raw) : 'invalid') + ':ip:' + ipKeyGenerator(req.ip || '127.0.0.1')
-    },
+    keyGenerator: tokenRateKey,
   })
 }
 
