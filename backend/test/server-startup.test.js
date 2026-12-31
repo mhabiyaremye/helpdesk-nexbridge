@@ -101,7 +101,7 @@ test('startup closes the runtime pool and never listens when runtime-role verifi
     failure,
   )
 
-  assert.deepEqual(calls, ['pool:create', 'role:verify', 'server:listen', 'pool:end'])
+  assert.deepEqual(calls, ['pool:create', 'role:verify', 'pool:end'])
 })
 
 test('startup closes the runtime pool when application construction fails', async () => {
@@ -158,5 +158,5 @@ test('startup closes the runtime pool when app.listen throws synchronously', asy
     failure,
   )
 
-  assert.deepEqual(calls, ['pool:create', 'role:verify', 'pool:end'])
+  assert.deepEqual(calls, ['pool:create', 'role:verify', 'server:listen', 'pool:end'])
 })
