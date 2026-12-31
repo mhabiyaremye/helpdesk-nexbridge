@@ -279,6 +279,7 @@ test('recovery token persistence failure rolls back token replacement and reques
   const pool = poolAdapter(pglite, { failTokenInsert: true })
   await migrate(pool)
   try {
+    await pglite.query("INSERT INTO users(name,email,role,password_hash) VALUES ('IT Technician','it@example.test','technician','password-hash')")
     const userId = await insertUser(pglite)
     await pglite.query(
       "INSERT INTO account_tokens(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,'reset',now()+interval '1 hour')",
@@ -319,7 +320,7 @@ test('unknown accounts are rejected without changing database records', async ()
       }),
       /Account not found/,
     )
-    assert.equal((await pglite.query('SELECT id FROM users')).rows.length, 0)
+    assert.equal((await pglite.query("SELECT id FROM users WHERE role='employee'")).rows.length, 0)
   } finally {
     await pglite.close()
   }

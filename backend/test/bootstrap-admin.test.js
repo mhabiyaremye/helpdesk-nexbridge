@@ -17,7 +17,7 @@ function poolAdapter(database) {
       return { rows: [], rowCount: 0 }
     }
     const result = await database.query(sql, params)
-    return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length }
+    return { rows: result.rows, rowCount: result.rows.length || result.affectedRows || 0 }
   }
   return { query, connect: async () => ({ query, release() {} }), end: async () => {} }
 }
