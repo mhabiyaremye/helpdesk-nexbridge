@@ -14,7 +14,7 @@ The script has hard-coded database-name guards:
 - Source must be `helpdesk_backup_test_source`.
 - Restore target must be `helpdesk_backup_test_restore`.
 - Source and target must be different.
-- The target must have no user objects in its `public` schema.
+- The target must contain no user-defined relations, routines, custom types, or non-default schemas outside PostgreSQL system schemas.
 
 It refuses a different database name or a non-empty restore target. It creates a synthetic fixture containing binary data, creates a custom-format archive, checks that the archive catalogue is readable, restores into the empty target, and compares the restored binary payload and row count. Temporary archive files are created in a private temporary directory and removed on exit.
 
