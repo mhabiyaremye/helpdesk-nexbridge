@@ -1,0 +1,72 @@
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { PGlite } = require('@electric-sql/pglite')
+const { PostgresRateLimitStore } = require('../src/rate-limit-store')
+const { migrate } = require('../src/db')
+
+test('independent store instances share atomic counters without storing raw keys', async () => {
+  const database = new PGlite()
+  const pool = {
+    query: async (sql, params = []) => {
+      const result = await database.query(sql, params)
+      return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length }
+    },
+  }
+  const secret = 'test-only-rate-limit-secret-with-at-least-32-bytes'
+  const first = new PostgresRateLimitStore(pool, secret, 'auth:login')
+  const second = new PostgresRateLimitStore(pool, secret, 'auth:login')
+  first.init({ windowMs: 60_000 })
+  second.init({ windowMs: 60_000 })
+  try {
+    await migrate(pool)
+    const results = await Promise.all(Array.from({ length: 24 }, (_, index) =>
+      (index % 2 ? first : second).increment('identity:private@example.test:ip:192.0.2.10')
+    ))
+    assert.equal(Math.max(...results.map(result => result.totalHits)), 24)
+    const stored = (await database.query('SELECT bucket_key, hits FROM rate_limit_counters')).rows
+    assert.equal(stored.length, 1)
+    assert.equal(stored[0].hits, 24)
+    assert.doesNotMatch(stored[0].bucket_key, /private|192\.0\.2\.10|identity/)
+  } finally {
+    await database.close()
+  }
+})
+
+test('rate-limit namespaces are isolated and expired counters reset atomically', async () => {
+  const database = new PGlite()
+  const pool = {
+    query: async (sql, params = []) => {
+      const result = await database.query(sql, params)
+      return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length }
+    },
+  }
+  const secret = 'test-only-rate-limit-secret-with-at-least-32-bytes'
+  const login = new PostgresRateLimitStore(pool, secret, 'auth:login')
+  const recovery = new PostgresRateLimitStore(pool, secret, 'auth:recovery')
+  login.init({ windowMs: 60_000 })
+  recovery.init({ windowMs: 60_000 })
+  try {
+    await migrate(pool)
+    assert.equal((await login.increment('same-key')).totalHits, 1)
+    assert.equal((await recovery.increment('same-key')).totalHits, 1)
+    const digest = login.digest('same-key')
+    await pool.query("UPDATE rate_limit_counters SET reset_at = now() - interval '1 second' WHERE bucket_key = $1", [digest])
+    const restarted = new PostgresRateLimitStore(pool, secret, 'auth:login')
+    restarted.init({ windowMs: 60_000 })
+    const next = await restarted.increment('same-key')
+    assert.equal(next.totalHits, 1)
+    const rows = (await database.query('SELECT hits FROM rate_limit_counters WHERE bucket_key = $1', [digest])).rows
+    assert.equal(rows[0].hits, 1)
+  } finally {
+    await database.close()
+  }
+})
+
+test('rate-limit store rejects weak secrets and fails closed on database errors', async () => {
+  assert.throws(() => new PostgresRateLimitStore({ query: async () => ({ rows: [] }) }, 'short', 'auth:login'), /at least 32 bytes/)
+  const store = new PostgresRateLimitStore({
+    query: async () => { throw new Error('database unavailable') },
+  }, 'test-only-rate-limit-secret-with-at-least-32-bytes', 'auth:login')
+  store.init({ windowMs: 60_000 })
+  await assert.rejects(store.increment('client-key'), /database unavailable/)
+})
