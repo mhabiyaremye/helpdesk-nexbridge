@@ -100,7 +100,7 @@ function limitByToken(max, windowMs, store) {
  * @returns {{ router: import('express').Router, requireUser: import('express').RequestHandler }}
  */
 function authRoutes(pool, { origin, secure, mail, rateLimitSecret }) {
-  const store = namespace => new PostgresRateLimitStore(pool, rateLimitSecret, namespace)
+  const store = /** @type {(namespace: string) => PostgresRateLimitStore} */ (namespace => new PostgresRateLimitStore(pool, rateLimitSecret, namespace))
   const router = express.Router()
   /**
    * Authenticate the session cookie and attach the safe public user record.
