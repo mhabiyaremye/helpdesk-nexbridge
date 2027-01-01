@@ -81,7 +81,7 @@ jobs:
               -e PGPASSWORD="$PGPASSWORD" \
               -e BACKUP_SOURCE_DATABASE_URL="$BACKUP_SOURCE_DATABASE_URL" \
               -e RESTORE_TARGET_DATABASE_URL="$RESTORE_TARGET_DATABASE_URL" \
-              -e TMPDIR=/workspace/.backup-guard-tmp \\
+              -e TMPDIR=/workspace/.backup-guard-tmp \
               postgres:16 bash scripts/backup-restore-smoke.sh 2>&1)" || status=$?
 
             if [[ "$status" -eq 0 ]]; then
