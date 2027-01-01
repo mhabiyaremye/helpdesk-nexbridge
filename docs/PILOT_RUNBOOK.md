@@ -113,7 +113,7 @@ The backend build deliberately installs development dependencies because TypeScr
 
 The standalone local migration command remains `npm run migrate` (builds then runs the CLI). The production workflow uses `npm run migrate:run` after its explicit build step. Local development may reuse `DATABASE_URL` when `MIGRATOR_DATABASE_URL` is unset. Store real credentials only in the relevant protected environment/dashboard secret stores, and use TLS for database connections.
 
-Express serves both the frontend build and API. Production cookies are Secure and HttpOnly. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
+Express serves both the frontend build and API. Production sessions expire after eight hours. The production session cookie is named `__Host-hd_session` and uses `Secure`, `HttpOnly`, `SameSite=Lax` and `Path=/`, with no `Domain` attribute. Local HTTP development uses the unprefixed `hd_session` name so the `__Host-` browser requirements are not weakened. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
 
 ## Verification
 

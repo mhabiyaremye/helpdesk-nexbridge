@@ -2,7 +2,7 @@ const express = require('express')
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit')
 const { transaction } = require('./db')
 const { audit, issueLink } = require('./account-lifecycle')
-const { SESSION_HOURS, COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser } = require('./security')
+const { SESSION_HOURS, COOKIE, HOST_COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser } = require('./security')
 /**
  * Create an HTTP error consumed by the central Express error handler.
  * @param {number} status
@@ -97,6 +97,7 @@ function limitByToken(max, windowMs) {
  */
 function authRoutes(pool, { origin, secure, mail }) {
   const router = express.Router()
+  const cookieName = secure ? HOST_COOKIE : COOKIE
   /**
    * Authenticate the session cookie and attach the safe public user record.
    * @param {import('express').Request} req
@@ -104,7 +105,7 @@ function authRoutes(pool, { origin, secure, mail }) {
    * @param {import('express').NextFunction} next
    */
   async function requireUser(req,res,next) {
-    const raw = cookieValue(req)
+    const raw = cookieValue(req, cookieName)
     if (!validToken(raw)) return next(error(401, 'Please sign in.'))
     const result = await pool.query('SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active AND u.password_hash IS NOT NULL', [hashToken(raw)])
     const row = /** @type {PublicUserRow | undefined} */ (result.rows[0])
@@ -134,16 +135,16 @@ function authRoutes(pool, { origin, secure, mail }) {
       // Lock the account and revalidate password state so concurrent reset cannot create a stale session.
       const locked = /** @type {{ password_hash: string | null, active: boolean } | undefined} */ ((await db.query('SELECT password_hash,active FROM users WHERE id=$1 FOR UPDATE',[user.id])).rows[0])
       if (!locked?.active || locked.password_hash !== user.password_hash) throw error(401,'Invalid email or password.')
-      await db.query('DELETE FROM sessions WHERE expires_at<=now() OR token_hash=$1',[hashToken(cookieValue(req))])
+      await db.query('DELETE FROM sessions WHERE expires_at<=now() OR token_hash=$1',[hashToken(cookieValue(req, cookieName))])
       await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,now()+($3 * interval '1 hour'))",[hashToken(raw),user.id,SESSION_HOURS])
     })
-    res.cookie(COOKIE, raw, {...cookieOptions(secure), maxAge: SESSION_HOURS * 3600000}).json(publicUser(user))
+    res.cookie(cookieName, raw, {...cookieOptions(secure), maxAge: SESSION_HOURS * 3600000}).json(publicUser(user))
   })
   router.get('/me',requireUser,(req,res)=>res.json(req.user))
   router.post('/logout',async(req,res)=>{
-    const raw = cookieValue(req)
+    const raw = cookieValue(req, cookieName)
     if(validToken(raw)) await pool.query('DELETE FROM sessions WHERE token_hash=$1',[hashToken(raw)])
-    res.clearCookie(COOKIE,cookieOptions(secure)).status(204).end()
+    res.clearCookie(cookieName,cookieOptions(secure)).status(204).end()
   })
   router.post('/forgot-password',limit(300,15*60*1000),limitByEmail(8,15*60*1000),async(req,res)=>{
     const email = typeof req.body.email==='string'?req.body.email.trim().toLowerCase():''
@@ -185,7 +186,7 @@ function authRoutes(pool, { origin, secure, mail }) {
       await db.query("UPDATE recovery_requests SET state='cancelled',updated_at=now() WHERE user_id=$1 AND state IN ('pending','issued')",[currentUser.id])
       await audit(db,currentUser.id,currentUser.id,'password_changed')
     })
-    res.clearCookie(COOKIE,cookieOptions(secure)).json({message:'Password changed. Sign in with your new password.'})
+    res.clearCookie(cookieName,cookieOptions(secure)).json({message:'Password changed. Sign in with your new password.'})
   })
   /**
    * Build the single-use invitation or password-reset handler.
@@ -211,7 +212,7 @@ function authRoutes(pool, { origin, secure, mail }) {
         if(purpose==='reset')await db.query("UPDATE recovery_requests SET state='completed',updated_at=now() WHERE user_id=$1 AND state IN ('pending','issued')",[user.id])
         await audit(db,user.id,user.id,purpose==='invite'?'activated':'recovery_completed')
       })
-      res.clearCookie(COOKIE,cookieOptions(secure)).json({message:purpose==='invite'?'Account activated. Sign in with your new password.':'Password updated. Sign in again.'})
+      res.clearCookie(cookieName,cookieOptions(secure)).json({message:purpose==='invite'?'Account activated. Sign in with your new password.':'Password updated. Sign in again.'})
     }
   }
   router.post('/activate',limit(300,15*60*1000),limitByToken(5,15*60*1000),consume('invite'))
