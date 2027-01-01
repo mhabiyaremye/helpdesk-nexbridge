@@ -4,14 +4,23 @@ const { PGlite } = require('@electric-sql/pglite')
 const { PostgresRateLimitStore } = require('../src/rate-limit-store')
 const { migrate } = require('../src/db')
 
-test('independent store instances share atomic counters without storing raw keys', async () => {
+async function pglitePool() {
   const database = new PGlite()
-  const pool = {
-    query: async (sql, params = []) => {
+  const query = async (sql, params = []) => {
+    if (sql.startsWith('SELECT pg_advisory_xact_lock')) return { rows: [], rowCount: 1 }
+    if (params.length) {
       const result = await database.query(sql, params)
       return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length }
-    },
+    }
+    const results = await database.exec(sql)
+    const result = results.at(-1)
+    return { rows: result?.rows || [], rowCount: result?.affectedRows ?? 0 }
   }
+  return { database, pool: { query, connect: async () => ({ query, release() {} }) } }
+}
+
+test('independent store instances share atomic counters without storing raw keys', async () => {
+  const { database, pool } = await pglitePool()
   const secret = 'test-only-rate-limit-secret-with-at-least-32-bytes'
   const first = new PostgresRateLimitStore(pool, secret, 'auth:login')
   const second = new PostgresRateLimitStore(pool, secret, 'auth:login')
@@ -33,13 +42,7 @@ test('independent store instances share atomic counters without storing raw keys
 })
 
 test('rate-limit namespaces are isolated and expired counters reset atomically', async () => {
-  const database = new PGlite()
-  const pool = {
-    query: async (sql, params = []) => {
-      const result = await database.query(sql, params)
-      return { rows: result.rows, rowCount: result.affectedRows ?? result.rows.length }
-    },
-  }
+  const { database, pool } = await pglitePool()
   const secret = 'test-only-rate-limit-secret-with-at-least-32-bytes'
   const login = new PostgresRateLimitStore(pool, secret, 'auth:login')
   const recovery = new PostgresRateLimitStore(pool, secret, 'auth:recovery')
