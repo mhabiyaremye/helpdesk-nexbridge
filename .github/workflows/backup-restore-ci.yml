@@ -1,0 +1,135 @@
+name: Backup and restore smoke test
+
+on:
+  push:
+    branches:
+      - main
+      - test/backup-restore-smoke
+    paths:
+      - 'scripts/backup-restore-smoke.sh'
+      - '.github/workflows/backup-restore-ci.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'scripts/backup-restore-smoke.sh'
+      - '.github/workflows/backup-restore-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-restore-smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  disposable-postgres-restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: helpdesk_backup_test_source
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test -d helpdesk_backup_test_source"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGPASSWORD: test-only
+      BACKUP_SOURCE_DATABASE_URL: postgresql://test:test-only@127.0.0.1:5432/helpdesk_backup_test_source
+      RESTORE_TARGET_DATABASE_URL: postgresql://test:test-only@127.0.0.1:5432/helpdesk_backup_test_restore
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Create isolated restore target with PostgreSQL 16 client
+        run: |
+          docker run --rm --network host \
+            -e PGPASSWORD="$PGPASSWORD" \
+            --entrypoint createdb postgres:16 \
+            --host=127.0.0.1 --username=test helpdesk_backup_test_restore
+      - name: Verify unsafe source and restore targets are refused
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          guard_tmp_dir="$GITHUB_WORKSPACE/.backup-guard-tmp"
+          mkdir -p "$guard_tmp_dir"
+          trap 'rm -rf "$guard_tmp_dir"' EXIT
+
+          assert_no_temporary_archive() {
+            if find "$guard_tmp_dir" -mindepth 1 -print -quit | grep -q .; then
+              printf 'Refusal unexpectedly created temporary backup files.\n' >&2
+              find "$guard_tmp_dir" -mindepth 1 -maxdepth 2 -print >&2
+              return 1
+            fi
+          }
+
+          run_smoke_expect_refusal() {
+            local expected_message="$1"
+            local output
+            local status=0
+
+            output="$(docker run --rm --network host \
+              -v "$GITHUB_WORKSPACE:/workspace" \
+              -w /workspace \
+              -e PGPASSWORD="$PGPASSWORD" \
+              -e BACKUP_SOURCE_DATABASE_URL="$BACKUP_SOURCE_DATABASE_URL" \
+              -e RESTORE_TARGET_DATABASE_URL="$RESTORE_TARGET_DATABASE_URL" \
+              -e TMPDIR=/workspace/.backup-guard-tmp \
+              postgres:16 bash scripts/backup-restore-smoke.sh 2>&1)" || status=$?
+
+            if [[ "$status" -eq 0 ]]; then
+              printf 'Expected refusal, but smoke test succeeded.\n%s\n' "$output" >&2
+              return 1
+            fi
+
+            if ! grep -Fq "$expected_message" <<< "$output"; then
+              printf 'Smoke test failed for an unexpected reason. Expected: %s\n%s\n' "$expected_message" "$output" >&2
+              return 1
+            fi
+
+            assert_no_temporary_archive
+            printf 'Confirmed refusal: %s\n' "$expected_message"
+          }
+
+          # Target guard: add one user-defined table, prove refusal, then remove only this test fixture.
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 \
+            --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore \
+            -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.backup_guard_target_probe (id integer)'
+          run_smoke_expect_refusal 'Refusing restore target containing user-defined objects'
+          source_fixture="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source -XAtq -c "SELECT to_regclass('public.backup_restore_probe') IS NULL")"
+          target_fixture="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore -XAtq -c "SELECT to_regclass('public.backup_restore_probe') IS NULL")"
+          target_probe="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore -XAtq -c "SELECT to_regclass('public.backup_guard_target_probe') IS NOT NULL")"
+          [[ "$source_fixture" == "t" && "$target_fixture" == "t" && "$target_probe" == "t" ]] || { printf 'Target refusal modified source or target unexpectedly.\\n' >&2; exit 1; }
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 \
+            --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore \
+            -v ON_ERROR_STOP=1 -c 'DROP TABLE public.backup_guard_target_probe'
+
+          # Source guard: add one user-defined table, prove refusal, then remove only this test fixture.
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 \
+            --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source \
+            -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.backup_guard_source_probe (id integer)'
+          run_smoke_expect_refusal 'Refusing source database containing user-defined objects'
+          source_fixture="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source -XAtq -c "SELECT to_regclass('public.backup_restore_probe') IS NULL")"
+          target_fixture="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore -XAtq -c "SELECT to_regclass('public.backup_restore_probe') IS NULL")"
+          source_probe="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source -XAtq -c "SELECT to_regclass('public.backup_guard_source_probe') IS NOT NULL")"
+          [[ "$source_fixture" == "t" && "$target_fixture" == "t" && "$source_probe" == "t" ]] || { printf 'Source refusal modified source or restore target unexpectedly.\\n' >&2; exit 1; }
+          docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 \
+            --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source \
+            -v ON_ERROR_STOP=1 -c 'DROP TABLE public.backup_guard_source_probe'
+
+      - name: Run successful backup and restore verification with matching PostgreSQL 16 tools
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            -e PGPASSWORD="$PGPASSWORD" \
+            -e BACKUP_SOURCE_DATABASE_URL="$BACKUP_SOURCE_DATABASE_URL" \
+            -e RESTORE_TARGET_DATABASE_URL="$RESTORE_TARGET_DATABASE_URL" \
+            postgres:16 bash scripts/backup-restore-smoke.sh
