@@ -44,7 +44,7 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false,rateL
   app.get('/api/health',async(req,res)=>{await pool.query('SELECT 1');res.json({status:'ok'})})
   const {router,requireUser}=authRoutes(pool,{origin,secure,mail,rateLimitSecret})
   app.use('/api/auth',router)
-  app.use('/api',requireUser,limit(400,60*1000,new PostgresRateLimitStore(pool,rateLimitSecret,'api:authenticated')),accountRoutes(pool,{origin}),ticketRoutes(pool))
+  app.use('/api',requireUser,limit(400,60*1000,new PostgresRateLimitStore(pool,rateLimitSecret,'api:authenticated')),accountRoutes(pool,{origin,rateLimitSecret}),ticketRoutes(pool))
   app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint not found.'}))
   if(serveFrontend) {
     const directory=path.resolve(__dirname,'../../frontend/dist')
