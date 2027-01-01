@@ -10,13 +10,13 @@ This is a test harness, **not yet an operational production backup system**. It 
 
 The GitHub Actions workflow `.github/workflows/backup-restore-ci.yml` provisions an isolated PostgreSQL 16 service and two disposable databases. It runs `scripts/backup-restore-smoke.sh` with explicit source and target connection strings.
 
-The script has hard-coded database-name guards:
+The workflow first adds controlled user-defined tables to each disposable database and asserts that the script exits unsuccessfully with the expected source/target refusal message. It removes only those exact test fixtures, then runs the successful backup/restore path. These negative checks exercise the guards without using production data.\n\nThe script has hard-coded database-name guards:
 - Source must be `helpdesk_backup_test_source`.
 - Restore target must be `helpdesk_backup_test_restore`.
 - Source and target must be different.
 - The target must contain no user-defined relations, routines, custom types, or non-default schemas outside PostgreSQL system schemas.
 
-It refuses a different database name or a non-empty restore target. It creates a synthetic fixture containing binary data, creates a custom-format archive, checks that the archive catalogue is readable, restores into the empty target, and compares the restored binary payload and row count. Temporary archive files are created in a private temporary directory and removed on exit.
+It refuses a different database name, a non-empty restore target, or a source database that already contains user-defined objects. CI verifies both non-empty-database refusal paths as well as the successful restore path. It creates a synthetic fixture containing binary data, creates a custom-format archive, checks that the archive catalogue is readable, restores into the empty target, and compares the restored binary payload and row count. Temporary archive files are created in a private temporary directory and removed on exit.
 
 ## Running locally
 
