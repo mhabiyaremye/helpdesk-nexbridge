@@ -48,11 +48,18 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Install PostgreSQL client tools
+      - name: Create isolated restore target with PostgreSQL 16 client
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes postgresql-client
-      - name: Create isolated restore target
-        run: createdb --host=127.0.0.1 --username=test helpdesk_backup_test_restore
-      - name: Run backup and restore verification
-        run: bash scripts/backup-restore-smoke.sh
+          docker run --rm --network host \
+            -e PGPASSWORD="$PGPASSWORD" \
+            --entrypoint createdb postgres:16 \
+            --host=127.0.0.1 --username=test helpdesk_backup_test_restore
+      - name: Run backup and restore verification with matching PostgreSQL 16 tools
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            -e PGPASSWORD="$PGPASSWORD" \
+            -e BACKUP_SOURCE_DATABASE_URL="$BACKUP_SOURCE_DATABASE_URL" \
+            -e RESTORE_TARGET_DATABASE_URL="$RESTORE_TARGET_DATABASE_URL" \
+            postgres:16 bash scripts/backup-restore-smoke.sh
