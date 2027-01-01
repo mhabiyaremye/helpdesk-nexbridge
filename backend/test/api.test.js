@@ -6,6 +6,7 @@ const {migrate}=require('../src/db')
 const {Pool}=require('pg')
 const {hashPassword,token,hashToken}=require('../src/security')
 const origin='http://localhost:5173'
+const rateLimitSecret='test-only-rate-limit-secret-with-at-least-32-bytes'
 let db,server,url,fixturePool,employee,tech,admin,other,employeeId,techId,adminId,otherId,ticket,notices
 const emails=[]
 function poolAdapter(pglite) {
@@ -38,7 +39,7 @@ before(async()=>{
     const r=await pool.query('INSERT INTO users(name,email,role,password_hash) VALUES ($1,$2,$3,$4) RETURNING id',[name,email,role,hash]);ids.push(r.rows[0].id)
   }
   ;[employeeId,techId,adminId,otherId]=ids
-  const app=createApp(pool,{origin,mail:async(...args)=>{emails.push(args)}})
+  const app=createApp(pool,{origin,mail:async(...args)=>{emails.push(args)},rateLimitSecret})
   server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve))
   url='http://127.0.0.1:'+server.address().port
   ;({cookie:employee}=await login('employee@example.test'))
@@ -122,7 +123,7 @@ test('invite-only activation, reset link is single-use, prior session revoked, l
 
 test('public employee registration cannot grant privileges; IT approval and activation are required',async()=>{
   await new Promise(resolve=>server.close(resolve))
-  server=createApp(fixturePool,{origin,mail:null}).listen(0,'127.0.0.1')
+  server=createApp(fixturePool,{origin,mail:null,rateLimitSecret}).listen(0,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve));url='http://127.0.0.1:'+server.address().port
   const email='new-employee@example.test', name='New Test Employee'
   const request={name,email,role:'technician',password}
@@ -169,7 +170,7 @@ test('rejected account remains inaccessible; duplicate requests do not reopen it
 })
 test('manual IT recovery creates a persistent request without email and revokes sessions',async()=>{
   const prior=url
-  const app=createApp(fixturePool,{origin,mail:null})
+  const app=createApp(fixturePool,{origin,mail:null,rateLimitSecret})
   const manual=app.listen(0,'127.0.0.1')
   await new Promise(resolve=>manual.once('listening',resolve))
   url='http://127.0.0.1:'+manual.address().port
