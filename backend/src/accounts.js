@@ -1,6 +1,7 @@
 const express = require('express')
 const { transaction } = require('./db')
 const { error, limit } = require('./auth')
+const { PostgresRateLimitStore } = require('./rate-limit-store')
 const { audit, issueLink } = require('./account-lifecycle')
 
 /**
@@ -41,10 +42,12 @@ function requiredReason(value, required = false) {
 
 /**
  * @param {import('./db').DatabasePool} pool
- * @param {{ origin: string }} options
+ * @param {{ origin: string, rateLimitSecret: string }} options
  * @returns {import('express').Router}
  */
-function accountRoutes(pool, { origin }) {
+function accountRoutes(pool, { origin, rateLimitSecret }) {
+  const accountActionStore = new PostgresRateLimitStore(pool, rateLimitSecret, 'admin:employee-account-action')
+  const roleChangeStore = new PostgresRateLimitStore(pool, rateLimitSecret, 'admin:it-role-change')
   const router = express.Router()
   router.use('/accounts', administrator)
 
@@ -66,7 +69,7 @@ function accountRoutes(pool, { origin }) {
       WHERE a.user_id=$1 ORDER BY a.created_at DESC,a.id DESC LIMIT 100`, [id])).rows)
   })
 
-  router.post('/accounts/:id/action', limit(50, 15 * 60 * 1000), async (req, res) => {
+  router.post('/accounts/:id/action', limit(50, 15 * 60 * 1000, accountActionStore), async (req, res) => {
     const id = accountId(req.params.id)
     const { action, identityVerified } = req.body
     const allowed = ['approve', 'reject', 'disable', 'enable', 'activation', 'recovery', 'reconsider']
@@ -194,7 +197,7 @@ function accountRoutes(pool, { origin }) {
     res.json(result.rows)
   })
 
-  router.patch('/it-members/:id/role', limit(20, 15 * 60 * 1000), async (req, res) => {
+  router.patch('/it-members/:id/role', limit(20, 15 * 60 * 1000, roleChangeStore), async (req, res) => {
     const id = accountId(req.params.id)
     const role = req.body.role
     if (role !== 'technician' && role !== 'administrator') throw error(400, 'Choose a valid IT role.')

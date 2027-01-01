@@ -1,5 +1,6 @@
 const express = require('express')
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit')
+const { PostgresRateLimitStore } = require('./rate-limit-store')
 const { transaction } = require('./db')
 const { audit, issueLink } = require('./account-lifecycle')
 const { SESSION_HOURS, COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser } = require('./security')
@@ -29,13 +30,14 @@ function requestRateKey(req) {
 /**
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
-function limit(max, windowMs) {
+function limit(max, windowMs, store) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: requestRateKey,
+    keyGenerator: requestRateKey, store, passOnStoreError: false,
   })
 }
 
@@ -56,13 +58,14 @@ function emailRateKey(req) {
  * every colleague behind the same office NAT.
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
-function limitByEmail(max, windowMs) {
+function limitByEmail(max, windowMs, store) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: emailRateKey,
+    keyGenerator: emailRateKey, store, passOnStoreError: false,
   })
 }
 
@@ -79,23 +82,25 @@ function tokenRateKey(req) {
 /**
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
-function limitByToken(max, windowMs) {
+function limitByToken(max, windowMs, store) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: tokenRateKey,
+    keyGenerator: tokenRateKey, store, passOnStoreError: false,
   })
 }
 
 /**
  * Register authentication routes.
  * @param {import('./db').DatabasePool} pool
- * @param {{ origin: string, secure: boolean, mail: Mailer | null }} options
+ * @param {{ origin: string, secure: boolean, mail: Mailer | null, rateLimitSecret: string }} options
  * @returns {{ router: import('express').Router, requireUser: import('express').RequestHandler }}
  */
-function authRoutes(pool, { origin, secure, mail }) {
+function authRoutes(pool, { origin, secure, mail, rateLimitSecret }) {
+  const store = /** @type {(namespace: string) => PostgresRateLimitStore} */ (namespace => new PostgresRateLimitStore(pool, rateLimitSecret, namespace))
   const router = express.Router()
   /**
    * Authenticate the session cookie and attach the safe public user record.
@@ -112,7 +117,7 @@ function authRoutes(pool, { origin, secure, mail }) {
     req.user = publicUser(row)
     next()
   }
-  router.post('/register',limit(150,15*60*1000),async(req,res)=>{
+  router.post('/register',limit(150,15*60*1000,store('auth:register')),async(req,res)=>{
     const name=typeof req.body.name==='string'?req.body.name.trim():''
     const email=typeof req.body.email==='string'?req.body.email.trim().toLowerCase():''
     if(!name||name.length>100||!validEmail(email))throw error(400,'Enter your full name and a valid email address.')
@@ -123,7 +128,7 @@ function authRoutes(pool, { origin, secure, mail }) {
     })
     res.status(202).json({message:'If this address is eligible, IT will review the request. Contact IT to verify your identity and receive an activation link.'})
   })
-  router.post('/login', limit(500, 15 * 60 * 1000), limitByEmail(10, 15 * 60 * 1000), async (req,res) => {
+  router.post('/login', limit(500, 15 * 60 * 1000,store('auth:login:ip')), limitByEmail(10, 15 * 60 * 1000,store('auth:login:identity')), async (req,res) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : ''
     const password = req.body.password
     if (!validEmail(email) || typeof password !== 'string' || !password || password.length > 128) throw error(401,'Invalid email or password.')
@@ -145,7 +150,7 @@ function authRoutes(pool, { origin, secure, mail }) {
     if(validToken(raw)) await pool.query('DELETE FROM sessions WHERE token_hash=$1',[hashToken(raw)])
     res.clearCookie(COOKIE,cookieOptions(secure)).status(204).end()
   })
-  router.post('/forgot-password',limit(300,15*60*1000),limitByEmail(8,15*60*1000),async(req,res)=>{
+  router.post('/forgot-password',limit(300,15*60*1000,store('auth:recovery:ip')),limitByEmail(8,15*60*1000,store('auth:recovery:identity')),async(req,res)=>{
     const email = typeof req.body.email==='string'?req.body.email.trim().toLowerCase():''
     if (!validEmail(email)) throw error(400,'Enter a valid email address.')
     const eligible=await transaction(pool,async db=>{
@@ -169,7 +174,7 @@ function authRoutes(pool, { origin, secure, mail }) {
     }
     res.status(202).json({message:mail?'If eligible, your request was recorded. Check your email or contact IT for recovery.':'If eligible, your recovery request was recorded. Contact IT to verify your identity and receive a private reset link.'})
   })
-  router.post('/change-password',requireUser,limit(8,15*60*1000),async(req,res)=>{
+  router.post('/change-password',requireUser,limit(8,15*60*1000,store('auth:change-password')),async(req,res)=>{
     const {currentPassword,password}=req.body
     if(!validPassword(password)||password===currentPassword||typeof currentPassword!=='string'||currentPassword.length>128)throw error(400,'Choose a different new password of 12–128 characters.')
     const currentUser = /** @type {Express.User} */ (req.user)
@@ -214,8 +219,8 @@ function authRoutes(pool, { origin, secure, mail }) {
       res.clearCookie(COOKIE,cookieOptions(secure)).json({message:purpose==='invite'?'Account activated. Sign in with your new password.':'Password updated. Sign in again.'})
     }
   }
-  router.post('/activate',limit(300,15*60*1000),limitByToken(5,15*60*1000),consume('invite'))
-  router.post('/reset-password',limit(300,15*60*1000),limitByToken(5,15*60*1000),consume('reset'))
+  router.post('/activate',limit(300,15*60*1000,store('auth:token:ip')),limitByToken(5,15*60*1000,store('auth:token:identity')),consume('invite'))
+  router.post('/reset-password',limit(300,15*60*1000,store('auth:token:ip')),limitByToken(5,15*60*1000,store('auth:token:identity')),consume('reset'))
   return {router,requireUser}
 }
 module.exports={authRoutes,error,limit,limitByEmail,limitByToken}
