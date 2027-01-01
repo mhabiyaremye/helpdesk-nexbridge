@@ -30,6 +30,7 @@ function requestRateKey(req) {
 /**
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
 function limit(max, windowMs, store) {
@@ -57,6 +58,7 @@ function emailRateKey(req) {
  * every colleague behind the same office NAT.
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
 function limitByEmail(max, windowMs, store) {
@@ -80,6 +82,7 @@ function tokenRateKey(req) {
 /**
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
 function limitByToken(max, windowMs, store) {
@@ -217,7 +220,7 @@ function authRoutes(pool, { origin, secure, mail, rateLimitSecret }) {
     }
   }
   router.post('/activate',limit(300,15*60*1000,store('auth:token:ip')),limitByToken(5,15*60*1000,store('auth:token:identity')),consume('invite'))
-  router.post('/reset-password',limit(300,15*60*1000),limitByToken(5,15*60*1000),consume('reset'))
+  router.post('/reset-password',limit(300,15*60*1000,store('auth:token:ip')),limitByToken(5,15*60*1000,store('auth:token:identity')),consume('reset'))
   return {router,requireUser}
 }
 module.exports={authRoutes,error,limit,limitByEmail,limitByToken}
