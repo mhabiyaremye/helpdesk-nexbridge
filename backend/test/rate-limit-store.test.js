@@ -1,6 +1,8 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { PGlite } = require('@electric-sql/pglite')
+const { Pool } = require('pg')
+const { randomUUID } = require('node:crypto')
 const { PostgresRateLimitStore } = require('../src/rate-limit-store')
 const { migrate } = require('../src/db')
 
@@ -72,4 +74,27 @@ test('rate-limit store rejects weak secrets and fails closed on database errors'
   }, 'test-only-rate-limit-secret-with-at-least-32-bytes', 'auth:login')
   store.init({ windowMs: 60_000 })
   await assert.rejects(store.increment('client-key'), /database unavailable/)
+})
+
+test('parallel PostgreSQL requests share one counter across independent stores', { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL })
+  const namespace = 'test:' + randomUUID().replaceAll('-', '')
+  const key = 'client:' + randomUUID()
+  const secret = 'test-only-rate-limit-secret-with-at-least-32-bytes'
+  const first = new PostgresRateLimitStore(pool, secret, namespace)
+  const second = new PostgresRateLimitStore(pool, secret, namespace)
+  first.init({ windowMs: 60_000 })
+  second.init({ windowMs: 60_000 })
+  try {
+    await migrate(pool)
+    const results = await Promise.all(Array.from({ length: 32 }, (_, index) =>
+      (index % 2 ? first : second).increment(key)
+    ))
+    assert.equal(Math.max(...results.map(result => result.totalHits)), 32)
+    const stored = await pool.query('SELECT hits FROM rate_limit_counters WHERE bucket_key = $1', [first.digest(key)])
+    assert.equal(stored.rows[0].hits, 32)
+  } finally {
+    await first.resetKey(key).catch(() => {})
+    await pool.end()
+  }
 })
