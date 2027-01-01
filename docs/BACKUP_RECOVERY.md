@@ -10,7 +10,9 @@ This is a test harness, **not yet an operational production backup system**. It 
 
 The GitHub Actions workflow `.github/workflows/backup-restore-ci.yml` provisions an isolated PostgreSQL 16 service and two disposable databases. It runs `scripts/backup-restore-smoke.sh` with explicit source and target connection strings.
 
-The workflow first adds controlled user-defined tables to each disposable database and asserts that the script exits unsuccessfully with the expected source/target refusal message. It removes only those exact test fixtures, then runs the successful backup/restore path. These negative checks exercise the guards without using production data.\n\nThe script has hard-coded database-name guards:
+The workflow first adds controlled user-defined tables to each disposable database and asserts that the script exits unsuccessfully with the expected source/target refusal message. It removes only those exact test fixtures, then runs the successful backup/restore path. These negative checks exercise the guards without using production data.
+
+The script has hard-coded database-name guards:
 - Source must be `helpdesk_backup_test_source`.
 - Restore target must be `helpdesk_backup_test_restore`.
 - Source and target must be different.
