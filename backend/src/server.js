@@ -4,6 +4,7 @@ const path=require('node:path')
 const fs=require('node:fs')
 const { createPool, createMigrationPool, migrate, verifyRuntimeRole }=require('./db')
 const { authRoutes, error, limit }=require('./auth')
+const { PostgresRateLimitStore }=require('./rate-limit-store')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
 const mailerModule=path.basename(__dirname)==='dist'?'./mailer.js':'./mailer.ts'
@@ -18,12 +19,13 @@ const { createMailer }=require(mailerModule)
 /**
  * Compose the Express application without opening a listener or owning the pool.
  * @param {DatabasePool} pool
- * @param {{ origin?: string, secure?: boolean, mail?: Mailer | null, serveFrontend?: boolean }} [options]
+ * @param {{ origin?: string, secure?: boolean, mail?: Mailer | null, serveFrontend?: boolean, rateLimitSecret?: string }} [options]
  * @returns {import('express').Express}
  */
-function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) {
+function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false,rateLimitSecret=process.env.RATE_LIMIT_HMAC_SECRET}={}) {
   if(!origin || new URL(origin).origin!==origin) throw new Error('APP_ORIGIN must be an exact HTTP(S) origin.')
   if(secure && !origin.startsWith('https://')) throw new Error('Production requires an HTTPS APP_ORIGIN.')
+  if (typeof rateLimitSecret !== 'string' || Buffer.byteLength(rateLimitSecret, 'utf8') < 32) throw new Error('RATE_LIMIT_HMAC_SECRET must contain at least 32 bytes.')
   const app=express()
   app.disable('x-powered-by')
   if(secure) app.set('trust proxy',1)
@@ -40,9 +42,9 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
   app.use(express.json({limit:'32kb'}))
   app.use((req,res,next)=>{if(req.body===undefined)req.body={};next()})
   app.get('/api/health',async(req,res)=>{await pool.query('SELECT 1');res.json({status:'ok'})})
-  const {router,requireUser}=authRoutes(pool,{origin,secure,mail})
+  const {router,requireUser}=authRoutes(pool,{origin,secure,mail,rateLimitSecret})
   app.use('/api/auth',router)
-  app.use('/api',requireUser,limit(400,60*1000),accountRoutes(pool,{origin}),ticketRoutes(pool))
+  app.use('/api',requireUser,limit(400,60*1000,new PostgresRateLimitStore(pool,rateLimitSecret,'api:authenticated')),accountRoutes(pool,{origin}),ticketRoutes(pool))
   app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint not found.'}))
   if(serveFrontend) {
     const directory=path.resolve(__dirname,'../../frontend/dist')
@@ -78,7 +80,7 @@ async function start() {
   try {
     await verifyRuntimeRole(pool)
     const secure=process.env.NODE_ENV==='production'
-    const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure})
+    const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure,rateLimitSecret:process.env.RATE_LIMIT_HMAC_SECRET})
     const server=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('HelpDesk API listening.'))
     for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
   } catch(err){await pool.end();throw err}
