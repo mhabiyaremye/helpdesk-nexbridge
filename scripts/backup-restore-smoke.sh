@@ -63,6 +63,40 @@ if [[ "$target_objects" != "0" ]]; then
   exit 1
 fi
 
+source_objects="$(psql "$BACKUP_SOURCE_DATABASE_URL" -XAtq -v ON_ERROR_STOP=1 -c "
+  SELECT count(*)
+  FROM (
+    SELECT c.oid
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE 'pg_%'
+    UNION ALL
+    SELECT p.oid
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE 'pg_%'
+    UNION ALL
+    SELECT t.oid
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname NOT LIKE 'pg_%'
+      AND t.typtype IN ('c', 'd', 'e', 'r')
+    UNION ALL
+    SELECT n.oid
+    FROM pg_namespace n
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+      AND n.nspname NOT LIKE 'pg_%'
+  ) AS user_objects
+")"
+
+if [[ "$source_objects" != "0" ]]; then
+  printf 'Refusing source database containing user-defined objects (count: %s). Use a fresh disposable source database.\n' "$source_objects" >&2
+  exit 1
+fi
+
 # This fixed fixture is deliberately synthetic and exists only in disposable test DBs.
 psql "$BACKUP_SOURCE_DATABASE_URL" -Xq -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
