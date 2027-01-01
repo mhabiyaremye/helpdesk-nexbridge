@@ -1,6 +1,29 @@
 const { createHmac } = require('node:crypto')
 
 const CLEANUP_INTERVAL_MS = 15 * 60 * 1000
+/** @type {WeakMap<object, { lastCleanupAt: number, inFlight: Promise<unknown> | undefined }>} */
+const cleanupStates = new WeakMap()
+
+/**
+ * Run at most one expiry cleanup at a time for each shared database pool.
+ * Concurrent first requests wait for the same cleanup rather than stampeding PostgreSQL.
+ * @param {import('./db').DatabasePool} pool
+ * @returns {Promise<void>}
+ */
+async function cleanupExpiredCounters(pool) {
+  let state = cleanupStates.get(pool)
+  if (!state) {
+    state = { lastCleanupAt: 0, inFlight: undefined }
+    cleanupStates.set(pool, state)
+  }
+  if (Date.now() - state.lastCleanupAt < CLEANUP_INTERVAL_MS) return
+  if (!state.inFlight) {
+    state.inFlight = pool.query('DELETE FROM rate_limit_counters WHERE reset_at <= now()')
+      .then(() => { state.lastCleanupAt = Date.now() })
+      .finally(() => { state.inFlight = undefined })
+  }
+  await state.inFlight
+}
 
 /**
  * PostgreSQL-backed express-rate-limit store.
@@ -22,7 +45,6 @@ class PostgresRateLimitStore {
     this.pool = pool
     this.secret = secret
     this.namespace = namespace
-    this.lastCleanupAt = 0
     /** @type {number | undefined} */
     this.windowMs
   }
@@ -52,11 +74,7 @@ class PostgresRateLimitStore {
    */
   async increment(key) {
     if (!this.windowMs) throw new Error('Rate-limit store has not been initialized.')
-    const now = Date.now()
-    if (now - this.lastCleanupAt >= CLEANUP_INTERVAL_MS) {
-      await this.pool.query('DELETE FROM rate_limit_counters WHERE reset_at <= now()')
-      this.lastCleanupAt = now
-    }
+    await cleanupExpiredCounters(this.pool)
     const result = await this.pool.query(
       "INSERT INTO rate_limit_counters (bucket_key, hits, reset_at) VALUES ($1, 1, now() + ($2 * interval '1 millisecond')) " +
       'ON CONFLICT (bucket_key) DO UPDATE SET ' +
