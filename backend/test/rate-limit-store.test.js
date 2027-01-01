@@ -99,3 +99,41 @@ test('parallel PostgreSQL requests share one counter across independent stores',
     await pool.end()
   }
 })
+
+test('concurrent first requests share one expired-counter cleanup per database pool', async () => {
+  let deleteCalls = 0
+  let hits = 0
+  /** @type {() => void} */
+  let releaseDelete
+  /** @type {() => void} */
+  let signalDeleteStarted
+  const deleteGate = new Promise(resolve => { releaseDelete = resolve })
+  const deleteStarted = new Promise(resolve => { signalDeleteStarted = resolve })
+  const pool = {
+    query: async sql => {
+      if (sql.startsWith('DELETE FROM rate_limit_counters')) {
+        deleteCalls++
+        signalDeleteStarted()
+        await deleteGate
+        return { rows: [], rowCount: 0 }
+      }
+      if (sql.startsWith('INSERT INTO rate_limit_counters')) {
+        hits++
+        return { rows: [{ hits, reset_at: new Date() }], rowCount: 1 }
+      }
+      throw new Error('Unexpected query in cleanup concurrency test.')
+    },
+  }
+  const secret = 'test-only-rate-limit-secret-with-at-least-32-bytes'
+  const first = new PostgresRateLimitStore(pool, secret, 'auth:login')
+  const second = new PostgresRateLimitStore(pool, secret, 'auth:recovery')
+  first.init({ windowMs: 60_000 })
+  second.init({ windowMs: 60_000 })
+  const requests = [first.increment('first-client'), second.increment('second-client')]
+  await deleteStarted
+  releaseDelete()
+  const results = await Promise.all(requests)
+  assert.equal(deleteCalls, 1)
+  assert.equal(hits, 2)
+  assert.deepEqual(results.map(result => result.totalHits), [1, 2])
+})
