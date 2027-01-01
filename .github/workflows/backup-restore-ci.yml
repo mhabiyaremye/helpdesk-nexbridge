@@ -58,6 +58,17 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          guard_tmp_dir="$GITHUB_WORKSPACE/.backup-guard-tmp"
+          mkdir -p "$guard_tmp_dir"
+          trap 'rm -rf "$guard_tmp_dir"' EXIT
+
+          assert_no_temporary_archive() {
+            if find "$guard_tmp_dir" -mindepth 1 -print -quit | grep -q .; then
+              printf 'Refusal unexpectedly created temporary backup files.\n' >&2
+              find "$guard_tmp_dir" -mindepth 1 -maxdepth 2 -print >&2
+              return 1
+            fi
+          }
 
           run_smoke_expect_refusal() {
             local expected_message="$1"
@@ -90,6 +101,9 @@ jobs:
             --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore \
             -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.backup_guard_target_probe (id integer)'
           run_smoke_expect_refusal 'Refusing restore target containing user-defined objects'
+          source_fixture="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source -XAtq -c "SELECT to_regclass('public.backup_restore_probe') IS NULL")"
+          target_probe="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore -XAtq -c "SELECT to_regclass('public.backup_guard_target_probe') IS NOT NULL")"
+          [[ "$source_fixture" == "t" && "$target_probe" == "t" ]] || { printf 'Target refusal modified source or target unexpectedly.\\n' >&2; exit 1; }
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 \
             --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore \
             -v ON_ERROR_STOP=1 -c 'DROP TABLE public.backup_guard_target_probe'
@@ -99,6 +113,10 @@ jobs:
             --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source \
             -v ON_ERROR_STOP=1 -c 'CREATE TABLE public.backup_guard_source_probe (id integer)'
           run_smoke_expect_refusal 'Refusing source database containing user-defined objects'
+          source_fixture="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source -XAtq -c "SELECT to_regclass('public.backup_restore_probe') IS NULL")"
+          target_fixture="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_restore -XAtq -c "SELECT to_regclass('public.backup_restore_probe') IS NULL")"
+          source_probe="$(docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source -XAtq -c "SELECT to_regclass('public.backup_guard_source_probe') IS NOT NULL")"
+          [[ "$source_fixture" == "t" && "$target_fixture" == "t" && "$source_probe" == "t" ]] || { printf 'Source refusal modified source or restore target unexpectedly.\\n' >&2; exit 1; }
           docker run --rm --network host -e PGPASSWORD="$PGPASSWORD" --entrypoint psql postgres:16 \
             --host=127.0.0.1 --username=test --dbname=helpdesk_backup_test_source \
             -v ON_ERROR_STOP=1 -c 'DROP TABLE public.backup_guard_source_probe'
