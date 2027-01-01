@@ -7,12 +7,14 @@ on:
     paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
+      - '.github/workflows/production-migrations.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
+      - '.github/workflows/production-migrations.yml'
 
 # Run one backend check per PR at a time. New commits supersede older runs.
 concurrency:
