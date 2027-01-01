@@ -23,6 +23,8 @@ class PostgresRateLimitStore {
     this.secret = secret
     this.namespace = namespace
     this.lastCleanupAt = 0
+    /** @type {number | undefined} */
+    this.windowMs
   }
 
   /**
@@ -65,7 +67,7 @@ class PostgresRateLimitStore {
     )
     const row = result.rows[0]
     if (!row) throw new Error('Rate-limit counter update returned no row.')
-    return { totalHits: Number(row.hits), resetTime: new Date(row.reset_at) }
+    return { totalHits: Number(row.hits), resetTime: new Date(/** @type {string | number | Date} */ (row.reset_at)) }
   }
 
   /** @param {string} key */
