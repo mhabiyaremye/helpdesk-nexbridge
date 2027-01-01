@@ -5,7 +5,7 @@ const {createApp}=require('../src/server')
 const {migrate}=require('../src/db')
 const {Pool}=require('pg')
 const {hashPassword,token,hashToken}=require('../src/security')
-const origin='http://localhost:5173'
+const origin='https://localhost:5173'
 let db,server,url,fixturePool,employee,tech,admin,other,employeeId,techId,adminId,otherId,ticket,notices
 const emails=[]
 function poolAdapter(pglite) {
@@ -24,7 +24,19 @@ async function api(path,{method='GET',body,cookie,requestOrigin=origin}={}) {
   return {status:r.status,headers:r.headers,data:r.status===204?null: r.headers.get('content-type')?.includes('application/json')?await r.json():Buffer.from(await r.arrayBuffer())}
 }
 const password='test-Only-Passphrase-123'
-async function login(email) {const r=await api('/auth/login',{method:'POST',body:{email,password}});assert.equal(r.status,200);return {user:r.data,cookie:r.headers.get('set-cookie').split(';')[0]}}
+async function login(email) {
+  const r=await api('/auth/login',{method:'POST',body:{email,password}})
+  assert.equal(r.status,200)
+  const setCookie=r.headers.get('set-cookie')
+  assert.match(setCookie,/^__Host-hd_session=/)
+  assert.match(setCookie,/; Max-Age=28800(?:;|$)/)
+  assert.match(setCookie,/; Path=\/(?:;|$)/)
+  assert.match(setCookie,/; HttpOnly(?:;|$)/)
+  assert.match(setCookie,/; Secure(?:;|$)/)
+  assert.match(setCookie,/; SameSite=Lax(?:;|$)/)
+  assert.doesNotMatch(setCookie,/; Domain=/i)
+  return {user:r.data,cookie:setCookie.split(';')[0]}
+}
 before(async()=>{
   const testDatabase=process.env.TEST_DATABASE_URL
   db=testDatabase?new Pool({connectionString:testDatabase}):new PGlite()
@@ -38,7 +50,7 @@ before(async()=>{
     const r=await pool.query('INSERT INTO users(name,email,role,password_hash) VALUES ($1,$2,$3,$4) RETURNING id',[name,email,role,hash]);ids.push(r.rows[0].id)
   }
   ;[employeeId,techId,adminId,otherId]=ids
-  const app=createApp(pool,{origin,mail:async(...args)=>{emails.push(args)}})
+  const app=createApp(pool,{origin,secure:true,mail:async(...args)=>{emails.push(args)}})
   server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve))
   url='http://127.0.0.1:'+server.address().port
   ;({cookie:employee}=await login('employee@example.test'))
@@ -55,6 +67,14 @@ test('login rate limits isolate identities behind the same office IP',async()=>{
   assert.equal((await api('/auth/login',{method:'POST',body:{email:'tech@example.test',password}})).status,200)
 })
 
+test('sessions expire after the configured eight-hour lifetime',async()=>{
+  const email='expired-session@example.test'
+  await db.query("INSERT INTO users(name,email,role,password_hash) VALUES ('Expired Session User',$1,'employee',$2)",[email,await hashPassword(password)])
+  const signedIn=await login(email)
+  const raw=signedIn.cookie.slice(signedIn.cookie.indexOf('=')+1)
+  await db.query('UPDATE sessions SET expires_at=now()-interval \'1 second\' WHERE token_hash=$1',[hashToken(raw)])
+  assert.equal((await api('/auth/me',{cookie:signedIn.cookie})).status,401)
+})
 test('session identity is server-assigned and cross-origin writes are blocked',async()=>{
   assert.equal((await api('/auth/me')).status,401)
   const r=await api('/auth/me',{cookie:employee});assert.equal(r.data.role,'employee');assert.equal(r.data.id,employeeId);assert.equal(r.data.password_hash,undefined)
@@ -122,7 +142,7 @@ test('invite-only activation, reset link is single-use, prior session revoked, l
 
 test('public employee registration cannot grant privileges; IT approval and activation are required',async()=>{
   await new Promise(resolve=>server.close(resolve))
-  server=createApp(fixturePool,{origin,mail:null}).listen(0,'127.0.0.1')
+  server=createApp(fixturePool,{origin,secure:true,mail:null}).listen(0,'127.0.0.1')
   await new Promise(resolve=>server.once('listening',resolve));url='http://127.0.0.1:'+server.address().port
   const email='new-employee@example.test', name='New Test Employee'
   const request={name,email,role:'technician',password}
@@ -169,7 +189,7 @@ test('rejected account remains inaccessible; duplicate requests do not reopen it
 })
 test('manual IT recovery creates a persistent request without email and revokes sessions',async()=>{
   const prior=url
-  const app=createApp(fixturePool,{origin,mail:null})
+  const app=createApp(fixturePool,{origin,secure:true,mail:null})
   const manual=app.listen(0,'127.0.0.1')
   await new Promise(resolve=>manual.once('listening',resolve))
   url='http://127.0.0.1:'+manual.address().port
