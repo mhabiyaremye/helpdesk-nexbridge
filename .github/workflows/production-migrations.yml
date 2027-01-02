@@ -40,9 +40,12 @@ jobs:
           NODE_ENV: production
           MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
           APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
+          MIGRATOR_DB_ROLE: ${{ vars.MIGRATOR_DB_ROLE }}
           EXPECTED_PRODUCTION_DATABASE_NAME: ${{ vars.EXPECTED_PRODUCTION_DATABASE_NAME }}
         run: |
           test -n "$MIGRATOR_DATABASE_URL" || { echo "::error::MIGRATOR_DATABASE_URL is not configured in the production-migrations environment."; exit 1; }
           test -n "$APP_DB_ROLE" || { echo "::error::APP_DB_ROLE is not configured in the production-migrations environment."; exit 1; }
+          test -n "$MIGRATOR_DB_ROLE" || { echo "::error::MIGRATOR_DB_ROLE is not configured in the production-migrations environment."; exit 1; }
+          test "$MIGRATOR_DB_ROLE" != "$APP_DB_ROLE" || { echo "::error::MIGRATOR_DB_ROLE must differ from APP_DB_ROLE."; exit 1; }
           test -n "$EXPECTED_PRODUCTION_DATABASE_NAME" || { echo "::error::EXPECTED_PRODUCTION_DATABASE_NAME is not configured in the production-migrations environment."; exit 1; }
           npm run migrate:run --prefix backend

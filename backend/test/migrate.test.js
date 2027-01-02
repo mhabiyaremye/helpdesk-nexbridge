@@ -6,7 +6,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { PGlite } = require('@electric-sql/pglite')
 const { Pool } = require('pg')
-const { migrate, orderMigrations, migrationChecksum, transaction, verifyRuntimeRole, verifyMigrationTarget } = require('../src/db')
+const { migrate, orderMigrations, migrationChecksum, transaction, verifyRuntimeRole, verifyMigrationRole, verifyMigrationTarget } = require('../src/db')
 
 async function temporaryMigrations(files) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'helpdesk-migrations-'))
@@ -78,6 +78,34 @@ test('production runtime startup requires APP_DB_ROLE before checking the connec
   }
 })
 
+
+test('migration role verification accepts only the configured distinct PostgreSQL role', async () => {
+  let queried = false
+  await verifyMigrationRole({
+    query: async sql => {
+      queried = true
+      assert.equal(sql, 'SELECT current_user AS role')
+      return { rows: [{ role: 'helpdesk_migrator' }], rowCount: 1 }
+    },
+  }, 'helpdesk_migrator', 'helpdesk_app')
+  assert.equal(queried, true)
+})
+
+test('migration role verification rejects an unexpected authenticated role', async () => {
+  await assert.rejects(
+    verifyMigrationRole({
+      query: async () => ({ rows: [{ role: 'neondb_owner' }], rowCount: 1 }),
+    }, 'helpdesk_migrator', 'helpdesk_app'),
+    /Migration database role mismatch/
+  )
+})
+
+test('migration role verification rejects missing or shared role configuration before querying PostgreSQL', async () => {
+  const pool = { query: async () => assert.fail('PostgreSQL must not be queried for invalid role configuration.') }
+  await assert.rejects(verifyMigrationRole(pool, undefined, 'helpdesk_app'), /MIGRATOR_DB_ROLE is required/)
+  await assert.rejects(verifyMigrationRole(pool, 'helpdesk_migrator', undefined), /APP_DB_ROLE is required/)
+  await assert.rejects(verifyMigrationRole(pool, 'helpdesk_app', 'helpdesk_app'), /must be distinct/)
+})
 
 test('migration target verification requires an expected production database name', async () => {
   await assert.rejects(

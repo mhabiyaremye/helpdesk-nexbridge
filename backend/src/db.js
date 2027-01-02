@@ -56,6 +56,26 @@ async function verifyRuntimeRole(pool, expectedRole = process.env.APP_DB_ROLE) {
 }
 
 /**
+ * Verify the authenticated migration role and ensure it is distinct from the runtime role.
+ * @param {DatabasePool} pool
+ * @param {string | undefined} expectedMigrationRole
+ * @param {string | undefined} appRole
+ * @returns {Promise<void>}
+ */
+async function verifyMigrationRole(pool, expectedMigrationRole = process.env.MIGRATOR_DB_ROLE, appRole = process.env.APP_DB_ROLE) {
+  if (!expectedMigrationRole) throw new Error('MIGRATOR_DB_ROLE is required in production.')
+  if (!appRole) throw new Error('APP_DB_ROLE is required in production.')
+  if (expectedMigrationRole === appRole) {
+    throw new Error('Migration database role must be distinct from APP_DB_ROLE.')
+  }
+
+  const result = await pool.query('SELECT current_user AS role')
+  if (result.rows[0]?.role !== expectedMigrationRole) {
+    throw new Error('Migration database role mismatch: MIGRATOR_DATABASE_URL must authenticate as MIGRATOR_DB_ROLE.')
+  }
+}
+
+/**
  * Verify that a migration connection reached the explicitly configured production database.
  * @param {DatabasePool} pool
  * @param {string | undefined} expectedDatabaseName
@@ -80,8 +100,12 @@ function createMigrationPool() {
   const connectionString = process.env.MIGRATOR_DATABASE_URL ||
     (process.env.NODE_ENV === 'production' ? undefined : process.env.DATABASE_URL)
   if (!connectionString) throw new Error('MIGRATOR_DATABASE_URL is required in production.')
-  if (process.env.NODE_ENV === 'production' && !process.env.APP_DB_ROLE) {
-    throw new Error('APP_DB_ROLE is required in production.')
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.APP_DB_ROLE) throw new Error('APP_DB_ROLE is required in production.')
+    if (!process.env.MIGRATOR_DB_ROLE) throw new Error('MIGRATOR_DB_ROLE is required in production.')
+    if (process.env.MIGRATOR_DB_ROLE === process.env.APP_DB_ROLE) {
+      throw new Error('Migration database role must be distinct from APP_DB_ROLE.')
+    }
   }
   return createPool(connectionString)
 }
@@ -154,7 +178,7 @@ function migrationChecksum(sql) {
 /**
  * Apply pending SQL migrations atomically while holding a transaction-scoped advisory lock.
  * @param {DatabasePool} pool
- * @param {{ migrationsDir?: string, appRole?: string, expectedDatabaseName?: string }} [options]
+ * @param {{ migrationsDir?: string, appRole?: string, expectedDatabaseName?: string, expectedMigrationRole?: string }} [options]
  * @returns {Promise<void>}
  */
 async function migrate(pool, options = {}) {
@@ -163,6 +187,7 @@ async function migrate(pool, options = {}) {
     throw new Error('APP_DB_ROLE is required in production.')
   }
   if (process.env.NODE_ENV === 'production') {
+    await verifyMigrationRole(pool, options.expectedMigrationRole || process.env.MIGRATOR_DB_ROLE, appRole)
     await verifyMigrationTarget(pool, options.expectedDatabaseName || process.env.EXPECTED_PRODUCTION_DATABASE_NAME)
   }
   await transaction(pool, async db => {
@@ -222,4 +247,4 @@ async function migrate(pool, options = {}) {
   })
 }
 
-module.exports = { createPool, createMigrationPool, verifyRuntimeRole, verifyMigrationTarget, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }
+module.exports = { createPool, createMigrationPool, verifyRuntimeRole, verifyMigrationRole, verifyMigrationTarget, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }
