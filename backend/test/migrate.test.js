@@ -136,13 +136,17 @@ test('migration target verification accepts only the exact connected database na
 test('production migrations refuse to begin when the connected database does not match the expected target', async () => {
   const previousNodeEnv = process.env.NODE_ENV
   const previousAppDbRole = process.env.APP_DB_ROLE
+  const previousMigratorDbRole = process.env.MIGRATOR_DB_ROLE
   const previousExpectedDatabase = process.env.EXPECTED_PRODUCTION_DATABASE_NAME
   process.env.NODE_ENV = 'production'
   process.env.APP_DB_ROLE = 'helpdesk_app'
+  process.env.MIGRATOR_DB_ROLE = 'helpdesk_migrator'
   process.env.EXPECTED_PRODUCTION_DATABASE_NAME = 'helpdesk_production'
   let transactionStarted = false
   const pool = {
-    query: async () => ({ rows: [{ database_name: 'helpdesk_staging' }], rowCount: 1 }),
+    query: async sql => sql === 'SELECT current_user AS role'
+      ? ({ rows: [{ role: 'helpdesk_migrator' }], rowCount: 1 })
+      : ({ rows: [{ database_name: 'helpdesk_staging' }], rowCount: 1 }),
     connect: async () => {
       transactionStarted = true
       throw new Error('Migration transaction must not start for the wrong database.')
@@ -156,6 +160,8 @@ test('production migrations refuse to begin when the connected database does not
     else process.env.NODE_ENV = previousNodeEnv
     if (previousAppDbRole === undefined) delete process.env.APP_DB_ROLE
     else process.env.APP_DB_ROLE = previousAppDbRole
+    if (previousMigratorDbRole === undefined) delete process.env.MIGRATOR_DB_ROLE
+    else process.env.MIGRATOR_DB_ROLE = previousMigratorDbRole
     if (previousExpectedDatabase === undefined) delete process.env.EXPECTED_PRODUCTION_DATABASE_NAME
     else process.env.EXPECTED_PRODUCTION_DATABASE_NAME = previousExpectedDatabase
   }
