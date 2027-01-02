@@ -91,10 +91,19 @@ test('migration role verification accepts only the configured distinct PostgreSQ
   assert.equal(queried, true)
 })
 
-test('migration role verification rejects an unexpected authenticated role', async () => {
+test('migration role verification rejects an unexpected effective role', async () => {
   await assert.rejects(
     verifyMigrationRole({
-      query: async () => ({ rows: [{ role: 'neondb_owner' }], rowCount: 1 }),
+      query: async () => ({ rows: [{ session_role: 'helpdesk_migrator', role: 'neondb_owner' }], rowCount: 1 }),
+    }, 'helpdesk_migrator', 'helpdesk_app'),
+    /Migration database role mismatch/
+  )
+})
+
+test('migration role verification rejects an unexpected login identity even if the effective role matches', async () => {
+  await assert.rejects(
+    verifyMigrationRole({
+      query: async () => ({ rows: [{ session_role: 'neondb_owner', role: 'helpdesk_migrator' }], rowCount: 1 }),
     }, 'helpdesk_migrator', 'helpdesk_app'),
     /Migration database role mismatch/
   )
