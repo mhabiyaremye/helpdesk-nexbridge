@@ -71,7 +71,7 @@ Signed-in users can change their own password under My account, which revokes ex
 
 ## Release preparation
 
-Use a dedicated database and same-origin HTTPS application. The web service must never run migrations or receive the migration credential. Production migrations run as a separate, manually triggered GitHub Actions release operation protected by a required GitHub environment approval.
+Use a dedicated database and same-origin HTTPS application. The web service must never run migrations or receive the migration credential. Production migrations run as a separate, manually triggered GitHub Actions release operation using a documented single-maintainer exception. This model has no independent human approval; it relies on explicit operator attestations, protected branch rules, CI, role and target checks, backup verification, and an auditable release record.
 
 ### Mandatory one-time GitHub release configuration
 
