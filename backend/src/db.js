@@ -243,9 +243,9 @@ async function migrate(pool, options = {}) {
       await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + role)
       await db.query('REVOKE ALL ON TABLE schema_migrations FROM ' + role)
       await db.query('REVOKE UPDATE, DELETE ON TABLE account_activity FROM ' + role)
-      await db.query('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ' + role)
+      await db.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ' + role)
       await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ' + role)
-      await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ' + role)
+      await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ' + role)
     }
   })
 }
