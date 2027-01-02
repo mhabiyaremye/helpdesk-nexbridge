@@ -1,7 +1,8 @@
 const { randomBytes, createHash, scrypt, timingSafeEqual } = require('node:crypto')
 const options = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }
-const SESSION_HOURS = 12
+const SESSION_HOURS = 8
 const COOKIE = 'hd_session'
+const HOST_COOKIE = '__Host-hd_session'
 const token = () => randomBytes(32).toString('base64url')
 /** @param {string} value */
 const hashToken = value => createHash('sha256').update(value).digest('hex')
@@ -47,9 +48,9 @@ async function verifyPassword(password, stored) {
 }
 
 /** @param {import('node:http').IncomingMessage} req */
-function cookieValue(req) {
-  const match = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(COOKIE + '='))
-  return match ? match.slice(COOKIE.length + 1) : ''
+function cookieValue(req, cookieName = COOKIE) {
+  const match = (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(cookieName + '='))
+  return match ? match.slice(cookieName.length + 1) : ''
 }
 
 /**
@@ -65,4 +66,4 @@ function cookieOptions(secure) { return { httpOnly: true, secure, sameSite: 'lax
  */
 const publicUser = row => ({ id: row.id, name: row.name, email: row.email, role: row.role })
 
-module.exports = { SESSION_HOURS, COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser }
+module.exports = { SESSION_HOURS, COOKIE, HOST_COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser }

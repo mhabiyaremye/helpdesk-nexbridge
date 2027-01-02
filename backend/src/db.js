@@ -56,6 +56,46 @@ async function verifyRuntimeRole(pool, expectedRole = process.env.APP_DB_ROLE) {
 }
 
 /**
+ * Verify the authenticated migration role and ensure it is distinct from the runtime role.
+ * @param {DatabasePool} pool
+ * @param {string | undefined} expectedMigrationRole
+ * @param {string | undefined} appRole
+ * @returns {Promise<void>}
+ */
+async function verifyMigrationRole(pool, expectedMigrationRole = process.env.MIGRATOR_DB_ROLE, appRole = process.env.APP_DB_ROLE) {
+  if (!expectedMigrationRole) throw new Error('MIGRATOR_DB_ROLE is required in production.')
+  if (!appRole) throw new Error('APP_DB_ROLE is required in production.')
+  if (expectedMigrationRole === appRole) {
+    throw new Error('Migration database role must be distinct from APP_DB_ROLE.')
+  }
+
+  // session_user is the login identity; current_user is the effective privilege identity.
+  // Requiring both to match prevents a connection configured to SET ROLE from passing
+  // as the dedicated migration login while operating with a different effective role.
+  const result = await pool.query('SELECT session_user AS session_role, current_user AS role')
+  if (result.rows[0]?.session_role !== expectedMigrationRole || result.rows[0]?.role !== expectedMigrationRole) {
+    throw new Error('Migration database role mismatch: MIGRATOR_DATABASE_URL must authenticate and operate as MIGRATOR_DB_ROLE.')
+  }
+}
+
+/**
+ * Verify that a migration connection reached the explicitly configured production database.
+ * @param {DatabasePool} pool
+ * @param {string | undefined} expectedDatabaseName
+ * @returns {Promise<void>}
+ */
+async function verifyMigrationTarget(pool, expectedDatabaseName = process.env.EXPECTED_PRODUCTION_DATABASE_NAME) {
+  if (!expectedDatabaseName) {
+    throw new Error('EXPECTED_PRODUCTION_DATABASE_NAME is required in production.')
+  }
+
+  const result = await pool.query('SELECT current_database() AS database_name')
+  if (result.rows[0]?.database_name !== expectedDatabaseName) {
+    throw new Error('Migration database target mismatch: connection did not reach EXPECTED_PRODUCTION_DATABASE_NAME.')
+  }
+}
+
+/**
  * Use a dedicated migration role in production. Local development may reuse DATABASE_URL.
  * @returns {ClosableDatabasePool}
  */
@@ -63,8 +103,12 @@ function createMigrationPool() {
   const connectionString = process.env.MIGRATOR_DATABASE_URL ||
     (process.env.NODE_ENV === 'production' ? undefined : process.env.DATABASE_URL)
   if (!connectionString) throw new Error('MIGRATOR_DATABASE_URL is required in production.')
-  if (process.env.NODE_ENV === 'production' && !process.env.APP_DB_ROLE) {
-    throw new Error('APP_DB_ROLE is required in production.')
+  if (process.env.NODE_ENV === 'production') {
+    if (!process.env.APP_DB_ROLE) throw new Error('APP_DB_ROLE is required in production.')
+    if (!process.env.MIGRATOR_DB_ROLE) throw new Error('MIGRATOR_DB_ROLE is required in production.')
+    if (process.env.MIGRATOR_DB_ROLE === process.env.APP_DB_ROLE) {
+      throw new Error('Migration database role must be distinct from APP_DB_ROLE.')
+    }
   }
   return createPool(connectionString)
 }
@@ -137,13 +181,17 @@ function migrationChecksum(sql) {
 /**
  * Apply pending SQL migrations atomically while holding a transaction-scoped advisory lock.
  * @param {DatabasePool} pool
- * @param {{ migrationsDir?: string, appRole?: string }} [options]
+ * @param {{ migrationsDir?: string, appRole?: string, expectedDatabaseName?: string, expectedMigrationRole?: string }} [options]
  * @returns {Promise<void>}
  */
 async function migrate(pool, options = {}) {
   const appRole = options.appRole || process.env.APP_DB_ROLE
   if (process.env.NODE_ENV === 'production' && !appRole) {
     throw new Error('APP_DB_ROLE is required in production.')
+  }
+  if (process.env.NODE_ENV === 'production') {
+    await verifyMigrationRole(pool, options.expectedMigrationRole || process.env.MIGRATOR_DB_ROLE, appRole)
+    await verifyMigrationTarget(pool, options.expectedDatabaseName || process.env.EXPECTED_PRODUCTION_DATABASE_NAME)
   }
   await transaction(pool, async db => {
     await db.query('SELECT pg_advisory_xact_lock(12732612)')
@@ -195,11 +243,11 @@ async function migrate(pool, options = {}) {
       await db.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ' + role)
       await db.query('REVOKE ALL ON TABLE schema_migrations FROM ' + role)
       await db.query('REVOKE UPDATE, DELETE ON TABLE account_activity FROM ' + role)
-      await db.query('GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO ' + role)
+      await db.query('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ' + role)
       await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ' + role)
-      await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO ' + role)
+      await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ' + role)
     }
   })
 }
 
-module.exports = { createPool, createMigrationPool, verifyRuntimeRole, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }
+module.exports = { createPool, createMigrationPool, verifyRuntimeRole, verifyMigrationRole, verifyMigrationTarget, transaction, migrate, orderMigrations, migrationChecksum, quoteIdentifier }

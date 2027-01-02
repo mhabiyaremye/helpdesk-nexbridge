@@ -1,6 +1,7 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {createApp}=require('../src/server')
+const rateLimitSecret='test-only-rate-limit-secret-with-at-least-32-bytes'
 
 const pool={
   query:async()=>({rows:[],rowCount:1})
@@ -19,7 +20,7 @@ async function withServer(app,run) {
 }
 
 test('health endpoint reports readiness with security and no-store headers',async()=>{
-  const app=createApp(pool,{origin:'http://localhost:5173'})
+  const app=createApp(pool,{origin:'http://localhost:5173',rateLimitSecret})
   await withServer(app,async url=>{
     const response=await fetch(url+'/api/health')
     assert.equal(response.status,200)
@@ -34,10 +35,10 @@ test('health endpoint reports readiness with security and no-store headers',asyn
 
 test('production mode requires HTTPS and adds the HSTS response header',async()=>{
   assert.throws(
-    ()=>createApp(pool,{origin:'http://localhost:5173',secure:true}),
+    ()=>createApp(pool,{origin:'http://localhost:5173',secure:true,rateLimitSecret}),
     /Production requires an HTTPS APP_ORIGIN/
   )
-  const app=createApp(pool,{origin:'https://helpdesk.example.test',secure:true})
+  const app=createApp(pool,{origin:'https://helpdesk.example.test',secure:true,rateLimitSecret})
   await withServer(app,async url=>{
     const response=await fetch(url+'/api/health')
     assert.equal(response.status,200)
@@ -46,6 +47,6 @@ test('production mode requires HTTPS and adds the HSTS response header',async()=
 })
 
 test('application origin must be an exact origin without a path',()=>{
-  assert.throws(()=>createApp(pool,{origin:'https://helpdesk.example.test/'}),/APP_ORIGIN must be an exact HTTP\(S\) origin/)
-  assert.throws(()=>createApp(pool,{origin:'https://helpdesk.example.test/path'}),/APP_ORIGIN must be an exact HTTP\(S\) origin/)
+  assert.throws(()=>createApp(pool,{origin:'https://helpdesk.example.test/',rateLimitSecret}),/APP_ORIGIN must be an exact HTTP\(S\) origin/)
+  assert.throws(()=>createApp(pool,{origin:'https://helpdesk.example.test/path',rateLimitSecret}),/APP_ORIGIN must be an exact HTTP\(S\) origin/)
 })

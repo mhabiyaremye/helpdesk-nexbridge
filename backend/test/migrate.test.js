@@ -6,7 +6,7 @@ const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { PGlite } = require('@electric-sql/pglite')
 const { Pool } = require('pg')
-const { migrate, orderMigrations, migrationChecksum, transaction, verifyRuntimeRole } = require('../src/db')
+const { migrate, orderMigrations, migrationChecksum, transaction, verifyRuntimeRole, verifyMigrationRole, verifyMigrationTarget } = require('../src/db')
 
 async function temporaryMigrations(files) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'helpdesk-migrations-'))
@@ -52,7 +52,7 @@ test('runtime role verification accepts the exact authenticated PostgreSQL role'
 test('runtime role verification rejects a connection authenticated as another role', async () => {
   await assert.rejects(
     verifyRuntimeRole({
-      query: async () => ({ rows: [{ role: 'neondb_owner' }], rowCount: 1 }),
+      query: async () => ({ rows: [{ session_role: 'helpdesk_migrator', role: 'neondb_owner' }], rowCount: 1 }),
     }, 'helpdesk_app'),
     /Runtime database role mismatch/
   )
@@ -75,6 +75,104 @@ test('production runtime startup requires APP_DB_ROLE before checking the connec
     else process.env.NODE_ENV = previousNodeEnv
     if (previousAppDbRole === undefined) delete process.env.APP_DB_ROLE
     else process.env.APP_DB_ROLE = previousAppDbRole
+  }
+})
+
+
+test('migration role verification accepts only the configured distinct PostgreSQL role', async () => {
+  let queried = false
+  await verifyMigrationRole({
+    query: async sql => {
+      queried = true
+      assert.equal(sql, 'SELECT session_user AS session_role, current_user AS role')
+      return { rows: [{ session_role: 'helpdesk_migrator', role: 'helpdesk_migrator' }], rowCount: 1 }
+    },
+  }, 'helpdesk_migrator', 'helpdesk_app')
+  assert.equal(queried, true)
+})
+
+test('migration role verification rejects an unexpected effective role', async () => {
+  await assert.rejects(
+    verifyMigrationRole({
+      query: async () => ({ rows: [{ session_role: 'helpdesk_migrator', role: 'neondb_owner' }], rowCount: 1 }),
+    }, 'helpdesk_migrator', 'helpdesk_app'),
+    /Migration database role mismatch/
+  )
+})
+
+test('migration role verification rejects an unexpected login identity even if the effective role matches', async () => {
+  await assert.rejects(
+    verifyMigrationRole({
+      query: async () => ({ rows: [{ session_role: 'neondb_owner', role: 'helpdesk_migrator' }], rowCount: 1 }),
+    }, 'helpdesk_migrator', 'helpdesk_app'),
+    /Migration database role mismatch/
+  )
+})
+
+test('migration role verification rejects missing or shared role configuration before querying PostgreSQL', async () => {
+  const pool = { query: async () => assert.fail('PostgreSQL must not be queried for invalid role configuration.') }
+  await assert.rejects(verifyMigrationRole(pool, undefined, 'helpdesk_app'), /MIGRATOR_DB_ROLE is required/)
+  await assert.rejects(verifyMigrationRole(pool, 'helpdesk_migrator', undefined), /APP_DB_ROLE is required/)
+  await assert.rejects(verifyMigrationRole(pool, 'helpdesk_app', 'helpdesk_app'), /must be distinct/)
+})
+
+test('migration target verification requires an expected production database name', async () => {
+  await assert.rejects(
+    verifyMigrationTarget({ query: async () => assert.fail('Database must not be queried without an expected name.') }, undefined),
+    /EXPECTED_PRODUCTION_DATABASE_NAME is required in production/
+  )
+})
+
+test('migration target verification accepts only the exact connected database name', async () => {
+  let queried = false
+  await verifyMigrationTarget({
+    query: async sql => {
+      queried = true
+      assert.equal(sql, 'SELECT current_database() AS database_name')
+      return { rows: [{ database_name: 'helpdesk_production' }], rowCount: 1 }
+    },
+  }, 'helpdesk_production')
+  assert.equal(queried, true)
+
+  await assert.rejects(
+    verifyMigrationTarget({
+      query: async () => ({ rows: [{ database_name: 'helpdesk_staging' }], rowCount: 1 }),
+    }, 'helpdesk_production'),
+    /Migration database target mismatch/
+  )
+})
+
+test('production migrations refuse to begin when the connected database does not match the expected target', async () => {
+  const previousNodeEnv = process.env.NODE_ENV
+  const previousAppDbRole = process.env.APP_DB_ROLE
+  const previousMigratorDbRole = process.env.MIGRATOR_DB_ROLE
+  const previousExpectedDatabase = process.env.EXPECTED_PRODUCTION_DATABASE_NAME
+  process.env.NODE_ENV = 'production'
+  process.env.APP_DB_ROLE = 'helpdesk_app'
+  process.env.MIGRATOR_DB_ROLE = 'helpdesk_migrator'
+  process.env.EXPECTED_PRODUCTION_DATABASE_NAME = 'helpdesk_production'
+  let transactionStarted = false
+  const pool = {
+    query: async sql => sql === 'SELECT session_user AS session_role, current_user AS role'
+      ? ({ rows: [{ session_role: 'helpdesk_migrator', role: 'helpdesk_migrator' }], rowCount: 1 })
+      : ({ rows: [{ database_name: 'helpdesk_staging' }], rowCount: 1 }),
+    connect: async () => {
+      transactionStarted = true
+      throw new Error('Migration transaction must not start for the wrong database.')
+    },
+  }
+  try {
+    await assert.rejects(migrate(pool, { migrationsDir: '/path/that/must/not/be/read' }), /Migration database target mismatch/)
+    assert.equal(transactionStarted, false)
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = previousNodeEnv
+    if (previousAppDbRole === undefined) delete process.env.APP_DB_ROLE
+    else process.env.APP_DB_ROLE = previousAppDbRole
+    if (previousMigratorDbRole === undefined) delete process.env.MIGRATOR_DB_ROLE
+    else process.env.MIGRATOR_DB_ROLE = previousMigratorDbRole
+    if (previousExpectedDatabase === undefined) delete process.env.EXPECTED_PRODUCTION_DATABASE_NAME
+    else process.env.EXPECTED_PRODUCTION_DATABASE_NAME = previousExpectedDatabase
   }
 })
 
@@ -201,7 +299,7 @@ test('migration grants runtime data access and future-object defaults in Postgre
     await migrate(admin, { appRole: role })
     await admin.query('CREATE TABLE runtime_default_privilege_probe (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY)')
     const privileges = await admin.query(
-      "SELECT has_schema_privilege($1, 'public', 'USAGE') AS schema_usage, has_table_privilege($1, 'public.users', 'SELECT,INSERT,UPDATE,DELETE') AS existing_table_access, has_table_privilege($1, 'public.schema_migrations', 'SELECT') AS migration_ledger_access, has_table_privilege($1, 'public.account_activity', 'UPDATE,DELETE') AS audit_mutation_access, has_table_privilege($1, 'public.runtime_default_privilege_probe', 'SELECT,INSERT,UPDATE,DELETE') AS future_table_access, has_sequence_privilege($1, 'public.runtime_default_privilege_probe_id_seq', 'USAGE') AS future_sequence_access",
+      "SELECT has_schema_privilege($1, 'public', 'USAGE') AS schema_usage, has_table_privilege($1, 'public.users', 'SELECT,INSERT,UPDATE,DELETE') AS existing_table_access, has_table_privilege($1, 'public.schema_migrations', 'SELECT') AS migration_ledger_access, has_table_privilege($1, 'public.account_activity', 'UPDATE,DELETE') AS audit_mutation_access, has_table_privilege($1, 'public.rate_limit_counters', 'SELECT,INSERT,UPDATE,DELETE') AS rate_limit_table_access, has_table_privilege($1, 'public.runtime_default_privilege_probe', 'SELECT,INSERT,UPDATE,DELETE') AS future_table_access, has_sequence_privilege($1, 'public.runtime_default_privilege_probe_id_seq', 'USAGE') AS future_sequence_access, has_sequence_privilege($1, 'public.runtime_default_privilege_probe_id_seq', 'UPDATE') AS future_sequence_update_access, has_schema_privilege($1, 'public', 'CREATE') AS schema_create",
       [role],
     )
     assert.deepEqual(privileges.rows[0], {
@@ -209,8 +307,11 @@ test('migration grants runtime data access and future-object defaults in Postgre
       existing_table_access: true,
       migration_ledger_access: false,
       audit_mutation_access: false,
+      rate_limit_table_access: true,
       future_table_access: true,
       future_sequence_access: true,
+      future_sequence_update_access: false,
+      schema_create: false,
     })
   } finally {
     await admin.query('DROP TABLE IF EXISTS runtime_default_privilege_probe')

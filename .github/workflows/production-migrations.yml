@@ -1,0 +1,67 @@
+name: Production database migrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_production_target:
+        description: Confirm that the protected production database is the intended target
+        required: true
+        type: boolean
+        default: false
+      confirm_backup_verified:
+        description: Confirm a recent production backup exists and its recovery procedure has been verified
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helpdesk-production-database-migrations
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production_target == true && inputs.confirm_backup_verified == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production-migrations
+    steps:
+      - name: Check out the approved main revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend dependencies
+        run: npm ci --prefix backend
+      - name: Build the migration runner
+        run: npm run build --prefix backend
+      - name: Record release context
+        env:
+          EXPECTED_PRODUCTION_DATABASE_NAME: ${{ vars.EXPECTED_PRODUCTION_DATABASE_NAME }}
+        run: |
+          {
+            echo "### Production migration release"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Triggered by: $GITHUB_ACTOR"
+            echo "- Backup confirmation: operator attested"
+            echo "- Target database: $EXPECTED_PRODUCTION_DATABASE_NAME"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Apply and verify database migrations
+        env:
+          NODE_ENV: production
+          MIGRATOR_DATABASE_URL: ${{ secrets.MIGRATOR_DATABASE_URL }}
+          APP_DB_ROLE: ${{ vars.APP_DB_ROLE }}
+          MIGRATOR_DB_ROLE: ${{ vars.MIGRATOR_DB_ROLE }}
+          EXPECTED_PRODUCTION_DATABASE_NAME: ${{ vars.EXPECTED_PRODUCTION_DATABASE_NAME }}
+        run: |
+          test -n "$MIGRATOR_DATABASE_URL" || { echo "::error::MIGRATOR_DATABASE_URL is not configured in the production-migrations environment."; exit 1; }
+          test -n "$APP_DB_ROLE" || { echo "::error::APP_DB_ROLE is not configured in the production-migrations environment."; exit 1; }
+          test -n "$MIGRATOR_DB_ROLE" || { echo "::error::MIGRATOR_DB_ROLE is not configured in the production-migrations environment."; exit 1; }
+          test "$MIGRATOR_DB_ROLE" != "$APP_DB_ROLE" || { echo "::error::MIGRATOR_DB_ROLE must differ from APP_DB_ROLE."; exit 1; }
+          test -n "$EXPECTED_PRODUCTION_DATABASE_NAME" || { echo "::error::EXPECTED_PRODUCTION_DATABASE_NAME is not configured in the production-migrations environment."; exit 1; }
+          npm run migrate:run --prefix backend

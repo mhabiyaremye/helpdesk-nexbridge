@@ -2,8 +2,9 @@ require('dotenv').config()
 const express=require('express')
 const path=require('node:path')
 const fs=require('node:fs')
-const { createPool, createMigrationPool, migrate, verifyRuntimeRole }=require('./db')
+const { createPool, verifyRuntimeRole }=require('./db')
 const { authRoutes, error, limit }=require('./auth')
+const { PostgresRateLimitStore }=require('./rate-limit-store')
 const { ticketRoutes }=require('./tickets')
 const { accountRoutes }=require('./accounts')
 const mailerModule=path.basename(__dirname)==='dist'?'./mailer.js':'./mailer.ts'
@@ -18,12 +19,13 @@ const { createMailer }=require(mailerModule)
 /**
  * Compose the Express application without opening a listener or owning the pool.
  * @param {DatabasePool} pool
- * @param {{ origin?: string, secure?: boolean, mail?: Mailer | null, serveFrontend?: boolean }} [options]
+ * @param {{ origin?: string, secure?: boolean, mail?: Mailer | null, serveFrontend?: boolean, rateLimitSecret?: string }} [options]
  * @returns {import('express').Express}
  */
-function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) {
+function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false,rateLimitSecret=process.env.RATE_LIMIT_HMAC_SECRET}={}) {
   if(!origin || new URL(origin).origin!==origin) throw new Error('APP_ORIGIN must be an exact HTTP(S) origin.')
   if(secure && !origin.startsWith('https://')) throw new Error('Production requires an HTTPS APP_ORIGIN.')
+  if (typeof rateLimitSecret !== 'string' || Buffer.byteLength(rateLimitSecret, 'utf8') < 32) throw new Error('RATE_LIMIT_HMAC_SECRET must contain at least 32 bytes.')
   const app=express()
   app.disable('x-powered-by')
   if(secure) app.set('trust proxy',1)
@@ -40,9 +42,9 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
   app.use(express.json({limit:'32kb'}))
   app.use((req,res,next)=>{if(req.body===undefined)req.body={};next()})
   app.get('/api/health',async(req,res)=>{await pool.query('SELECT 1');res.json({status:'ok'})})
-  const {router,requireUser}=authRoutes(pool,{origin,secure,mail})
+  const {router,requireUser}=authRoutes(pool,{origin,secure,mail,rateLimitSecret})
   app.use('/api/auth',router)
-  app.use('/api',requireUser,limit(400,60*1000),accountRoutes(pool,{origin}),ticketRoutes(pool))
+  app.use('/api',requireUser,limit(400,60*1000,new PostgresRateLimitStore(pool,rateLimitSecret,'api:authenticated')),accountRoutes(pool,{origin,rateLimitSecret}),ticketRoutes(pool))
   app.use('/api',(req,res)=>res.status(404).json({error:'Endpoint not found.'}))
   if(serveFrontend) {
     const directory=path.resolve(__dirname,'../../frontend/dist')
@@ -63,25 +65,68 @@ function createApp(pool,{origin,secure=false,mail=null,serveFrontend=false}={}) 
 }
 
 /**
- * Run migrations and start the production HTTP listener.
- * The returned PostgreSQL pool is closable; test adapters are only passed to createApp.
+ * Start the HTTP application using only the least-privilege runtime database role.
+ * Database migrations are executed by the separately authorized release workflow.
+ * @param {{
+ *   env?: NodeJS.ProcessEnv,
+ *   createPoolFn?: () => ClosableDatabasePool,
+ *   verifyRuntimeRoleFn?: typeof verifyRuntimeRole,
+ *   createAppFn?: typeof createApp,
+ *   createMailerFn?: typeof createMailer,
+ *   registerSignalHandlers?: boolean,
+ *   log?: (message: string) => void
+ * }} [options]
  * @returns {Promise<void>}
  */
-async function start() {
-  const migrationPool=createMigrationPool()
+async function start(options={}) {
+  const env=options.env||process.env
+  const pool=/** @type {ClosableDatabasePool} */ ((options.createPoolFn||createPool)())
+  const log=options.log||console.log
+  /** @type {import('node:http').Server | undefined} */
+  let server
   try {
-    await migrate(migrationPool)
-  } finally {
-    await migrationPool.end()
+    await (options.verifyRuntimeRoleFn||verifyRuntimeRole)(pool,env.APP_DB_ROLE)
+    const secure=env.NODE_ENV==='production'
+    const app=(options.createAppFn||createApp)(pool,{
+      origin:env.APP_ORIGIN,
+      secure,
+      mail:(options.createMailerFn||createMailer)(),
+      serveFrontend:secure,
+      rateLimitSecret:env.RATE_LIMIT_HMAC_SECRET
+    })
+    const listeningServer=app.listen(Number(env.PORT||3000),'0.0.0.0',()=>log('HelpDesk API listening.'))
+    server=listeningServer
+    /** @type {Promise<void>} */
+    const listening= new Promise((resolve,reject)=>{
+      const onListening=()=>{
+        listeningServer.removeListener('error',onStartupError)
+        resolve(undefined)
+      }
+      const onStartupError=(/** @type {Error} */ err)=>{
+        listeningServer.removeListener('listening',onListening)
+        reject(err)
+      }
+      listeningServer.once('listening',onListening)
+      listeningServer.once('error',onStartupError)
+    })
+    await listening
+    // Keep a handler after startup so later server errors do not become unhandled events.
+    listeningServer.on('error',()=>log('HTTP server encountered an error.'))
+    if(options.registerSignalHandlers!==false) {
+      for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>listeningServer.close(()=>pool.end()))
+    }
+  } catch(err) {
+    if(server) {
+      const failedServer=server
+      /** @type {Promise<void>} */
+      const closing=new Promise(resolve=>{
+        try { failedServer.close(()=>resolve(undefined)) } catch { resolve(undefined) }
+      })
+      await closing
+    }
+    await pool.end()
+    throw err
   }
-  const pool=/** @type {ClosableDatabasePool} */ (createPool())
-  try {
-    await verifyRuntimeRole(pool)
-    const secure=process.env.NODE_ENV==='production'
-    const app=createApp(pool,{origin:process.env.APP_ORIGIN,secure,mail:createMailer(),serveFrontend:secure})
-    const server=app.listen(Number(process.env.PORT||3000),'0.0.0.0',()=>console.log('HelpDesk API listening.'))
-    for(const signal of ['SIGINT','SIGTERM']) process.once(signal,()=>server.close(()=>pool.end()))
-  } catch(err){await pool.end();throw err}
 }
 if(require.main===module) start().catch(err=>{console.error('Startup failed:',err.message);process.exitCode=1})
-module.exports={createApp}
+module.exports={createApp,start}

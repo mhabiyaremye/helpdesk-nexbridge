@@ -1,8 +1,9 @@
 const express = require('express')
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit')
+const { PostgresRateLimitStore } = require('./rate-limit-store')
 const { transaction } = require('./db')
 const { audit, issueLink } = require('./account-lifecycle')
-const { SESSION_HOURS, COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser } = require('./security')
+const { SESSION_HOURS, COOKIE, HOST_COOKIE, token, hashToken, validToken, validEmail, validPassword, hashPassword, verifyPassword, cookieValue, cookieOptions, publicUser } = require('./security')
 /**
  * Create an HTTP error consumed by the central Express error handler.
  * @param {number} status
@@ -29,13 +30,14 @@ function requestRateKey(req) {
 /**
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
-function limit(max, windowMs) {
+function limit(max, windowMs, store) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: requestRateKey,
+    keyGenerator: requestRateKey, store, passOnStoreError: false,
   })
 }
 
@@ -56,13 +58,14 @@ function emailRateKey(req) {
  * every colleague behind the same office NAT.
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
-function limitByEmail(max, windowMs) {
+function limitByEmail(max, windowMs, store) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: emailRateKey,
+    keyGenerator: emailRateKey, store, passOnStoreError: false,
   })
 }
 
@@ -79,24 +82,27 @@ function tokenRateKey(req) {
 /**
  * @param {number} max
  * @param {number} windowMs
+ * @param {import('./rate-limit-store').PostgresRateLimitStore} store
  * @returns {import('express').RequestHandler}
  */
-function limitByToken(max, windowMs) {
+function limitByToken(max, windowMs, store) {
   return rateLimit({
     windowMs, limit: max, standardHeaders:'draft-7', legacyHeaders:false,
     message:{error:'Too many requests. Try again later.'},
-    keyGenerator: tokenRateKey,
+    keyGenerator: tokenRateKey, store, passOnStoreError: false,
   })
 }
 
 /**
  * Register authentication routes.
  * @param {import('./db').DatabasePool} pool
- * @param {{ origin: string, secure: boolean, mail: Mailer | null }} options
+ * @param {{ origin: string, secure: boolean, mail: Mailer | null, rateLimitSecret: string }} options
  * @returns {{ router: import('express').Router, requireUser: import('express').RequestHandler }}
  */
-function authRoutes(pool, { origin, secure, mail }) {
+function authRoutes(pool, { origin, secure, mail, rateLimitSecret }) {
+  const store = /** @type {(namespace: string) => PostgresRateLimitStore} */ (namespace => new PostgresRateLimitStore(pool, rateLimitSecret, namespace))
   const router = express.Router()
+  const cookieName = secure ? HOST_COOKIE : COOKIE
   /**
    * Authenticate the session cookie and attach the safe public user record.
    * @param {import('express').Request} req
@@ -104,7 +110,7 @@ function authRoutes(pool, { origin, secure, mail }) {
    * @param {import('express').NextFunction} next
    */
   async function requireUser(req,res,next) {
-    const raw = cookieValue(req)
+    const raw = cookieValue(req, cookieName)
     if (!validToken(raw)) return next(error(401, 'Please sign in.'))
     const result = await pool.query('SELECT u.id,u.name,u.email,u.role FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active AND u.password_hash IS NOT NULL', [hashToken(raw)])
     const row = /** @type {PublicUserRow | undefined} */ (result.rows[0])
@@ -112,7 +118,7 @@ function authRoutes(pool, { origin, secure, mail }) {
     req.user = publicUser(row)
     next()
   }
-  router.post('/register',limit(150,15*60*1000),async(req,res)=>{
+  router.post('/register',limit(150,15*60*1000,store('auth:register')),async(req,res)=>{
     const name=typeof req.body.name==='string'?req.body.name.trim():''
     const email=typeof req.body.email==='string'?req.body.email.trim().toLowerCase():''
     if(!name||name.length>100||!validEmail(email))throw error(400,'Enter your full name and a valid email address.')
@@ -123,7 +129,7 @@ function authRoutes(pool, { origin, secure, mail }) {
     })
     res.status(202).json({message:'If this address is eligible, IT will review the request. Contact IT to verify your identity and receive an activation link.'})
   })
-  router.post('/login', limit(500, 15 * 60 * 1000), limitByEmail(10, 15 * 60 * 1000), async (req,res) => {
+  router.post('/login', limit(500, 15 * 60 * 1000,store('auth:login:ip')), limitByEmail(10, 15 * 60 * 1000,store('auth:login:identity')), async (req,res) => {
     const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : ''
     const password = req.body.password
     if (!validEmail(email) || typeof password !== 'string' || !password || password.length > 128) throw error(401,'Invalid email or password.')
@@ -134,18 +140,18 @@ function authRoutes(pool, { origin, secure, mail }) {
       // Lock the account and revalidate password state so concurrent reset cannot create a stale session.
       const locked = /** @type {{ password_hash: string | null, active: boolean } | undefined} */ ((await db.query('SELECT password_hash,active FROM users WHERE id=$1 FOR UPDATE',[user.id])).rows[0])
       if (!locked?.active || locked.password_hash !== user.password_hash) throw error(401,'Invalid email or password.')
-      await db.query('DELETE FROM sessions WHERE expires_at<=now() OR token_hash=$1',[hashToken(cookieValue(req))])
+      await db.query('DELETE FROM sessions WHERE expires_at<=now() OR token_hash=$1',[hashToken(cookieValue(req, cookieName))])
       await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,now()+($3 * interval '1 hour'))",[hashToken(raw),user.id,SESSION_HOURS])
     })
-    res.cookie(COOKIE, raw, {...cookieOptions(secure), maxAge: SESSION_HOURS * 3600000}).json(publicUser(user))
+    res.cookie(cookieName, raw, {...cookieOptions(secure), maxAge: SESSION_HOURS * 3600000}).json(publicUser(user))
   })
   router.get('/me',requireUser,(req,res)=>res.json(req.user))
   router.post('/logout',async(req,res)=>{
-    const raw = cookieValue(req)
+    const raw = cookieValue(req, cookieName)
     if(validToken(raw)) await pool.query('DELETE FROM sessions WHERE token_hash=$1',[hashToken(raw)])
-    res.clearCookie(COOKIE,cookieOptions(secure)).status(204).end()
+    res.clearCookie(cookieName,cookieOptions(secure)).status(204).end()
   })
-  router.post('/forgot-password',limit(300,15*60*1000),limitByEmail(8,15*60*1000),async(req,res)=>{
+  router.post('/forgot-password',limit(300,15*60*1000,store('auth:recovery:ip')),limitByEmail(8,15*60*1000,store('auth:recovery:identity')),async(req,res)=>{
     const email = typeof req.body.email==='string'?req.body.email.trim().toLowerCase():''
     if (!validEmail(email)) throw error(400,'Enter a valid email address.')
     const eligible=await transaction(pool,async db=>{
@@ -169,7 +175,7 @@ function authRoutes(pool, { origin, secure, mail }) {
     }
     res.status(202).json({message:mail?'If eligible, your request was recorded. Check your email or contact IT for recovery.':'If eligible, your recovery request was recorded. Contact IT to verify your identity and receive a private reset link.'})
   })
-  router.post('/change-password',requireUser,limit(8,15*60*1000),async(req,res)=>{
+  router.post('/change-password',requireUser,limit(8,15*60*1000,store('auth:change-password')),async(req,res)=>{
     const {currentPassword,password}=req.body
     if(!validPassword(password)||password===currentPassword||typeof currentPassword!=='string'||currentPassword.length>128)throw error(400,'Choose a different new password of 12–128 characters.')
     const currentUser = /** @type {Express.User} */ (req.user)
@@ -185,7 +191,7 @@ function authRoutes(pool, { origin, secure, mail }) {
       await db.query("UPDATE recovery_requests SET state='cancelled',updated_at=now() WHERE user_id=$1 AND state IN ('pending','issued')",[currentUser.id])
       await audit(db,currentUser.id,currentUser.id,'password_changed')
     })
-    res.clearCookie(COOKIE,cookieOptions(secure)).json({message:'Password changed. Sign in with your new password.'})
+    res.clearCookie(cookieName,cookieOptions(secure)).json({message:'Password changed. Sign in with your new password.'})
   })
   /**
    * Build the single-use invitation or password-reset handler.
@@ -211,11 +217,11 @@ function authRoutes(pool, { origin, secure, mail }) {
         if(purpose==='reset')await db.query("UPDATE recovery_requests SET state='completed',updated_at=now() WHERE user_id=$1 AND state IN ('pending','issued')",[user.id])
         await audit(db,user.id,user.id,purpose==='invite'?'activated':'recovery_completed')
       })
-      res.clearCookie(COOKIE,cookieOptions(secure)).json({message:purpose==='invite'?'Account activated. Sign in with your new password.':'Password updated. Sign in again.'})
+      res.clearCookie(cookieName,cookieOptions(secure)).json({message:purpose==='invite'?'Account activated. Sign in with your new password.':'Password updated. Sign in again.'})
     }
   }
-  router.post('/activate',limit(300,15*60*1000),limitByToken(5,15*60*1000),consume('invite'))
-  router.post('/reset-password',limit(300,15*60*1000),limitByToken(5,15*60*1000),consume('reset'))
+  router.post('/activate',limit(300,15*60*1000,store('auth:token:ip')),limitByToken(5,15*60*1000,store('auth:token:identity')),consume('invite'))
+  router.post('/reset-password',limit(300,15*60*1000,store('auth:token:ip')),limitByToken(5,15*60*1000,store('auth:token:identity')),consume('reset'))
   return {router,requireUser}
 }
 module.exports={authRoutes,error,limit,limitByEmail,limitByToken}
