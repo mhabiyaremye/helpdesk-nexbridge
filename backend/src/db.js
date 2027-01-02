@@ -69,9 +69,12 @@ async function verifyMigrationRole(pool, expectedMigrationRole = process.env.MIG
     throw new Error('Migration database role must be distinct from APP_DB_ROLE.')
   }
 
-  const result = await pool.query('SELECT current_user AS role')
-  if (result.rows[0]?.role !== expectedMigrationRole) {
-    throw new Error('Migration database role mismatch: MIGRATOR_DATABASE_URL must authenticate as MIGRATOR_DB_ROLE.')
+  // session_user is the login identity; current_user is the effective privilege identity.
+  // Requiring both to match prevents a connection configured to SET ROLE from passing
+  // as the dedicated migration login while operating with a different effective role.
+  const result = await pool.query('SELECT session_user AS session_role, current_user AS role')
+  if (result.rows[0]?.session_role !== expectedMigrationRole || result.rows[0]?.role !== expectedMigrationRole) {
+    throw new Error('Migration database role mismatch: MIGRATOR_DATABASE_URL must authenticate and operate as MIGRATOR_DB_ROLE.')
   }
 }
 
