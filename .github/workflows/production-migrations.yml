@@ -8,6 +8,11 @@ on:
         required: true
         type: boolean
         default: false
+      confirm_backup_verified:
+        description: Confirm a recent production backup exists and its recovery procedure has been verified
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,7 +23,7 @@ concurrency:
 
 jobs:
   migrate:
-    if: github.ref == 'refs/heads/main' && inputs.confirm_production_target == true
+    if: github.ref == 'refs/heads/main' && inputs.confirm_production_target == true && inputs.confirm_backup_verified == true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production-migrations
@@ -35,6 +40,17 @@ jobs:
         run: npm ci --prefix backend
       - name: Build the migration runner
         run: npm run build --prefix backend
+      - name: Record release context
+        env:
+          EXPECTED_PRODUCTION_DATABASE_NAME: ${{ vars.EXPECTED_PRODUCTION_DATABASE_NAME }}
+        run: |
+          {
+            echo "### Production migration release"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Triggered by: $GITHUB_ACTOR"
+            echo "- Backup confirmation: operator attested"
+            echo "- Target database: $EXPECTED_PRODUCTION_DATABASE_NAME"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Apply and verify database migrations
         env:
           NODE_ENV: production
