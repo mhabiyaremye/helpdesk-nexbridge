@@ -14,7 +14,7 @@
     "account": "npm run build && node dist/account.js",
     "typecheck": "tsc --noEmit",
     "typecheck:js": "tsc -p tsconfig.check.json",
-    "check:syntax": "node --check src/account-lifecycle.js && node --check src/accounts.js && node --check src/auth.js && node --check src/db.js && node --check src/security.js && node --check src/server.js && node --check src/tickets.js && node --check test/bootstrap-admin.test.js && node --check test/account.test.js && node --check test/api.test.js && node --check test/invite.test.js && node --check test/mailer.test.js && node --check test/migrate.test.js && node --check test/migrate-cli.test.js",
+    "check:syntax": "node --check src/account-lifecycle.js && node --check src/accounts.js && node --check src/auth.js && node --check src/db.js && node --check src/security.js && node --check src/server.js && node --check src/tickets.js && node --check test/bootstrap-admin.test.js && node --check test/account.test.js && node --check test/api.test.js && node --check test/invite.test.js && node --check test/mailer.test.js && node --check test/migrate.test.js && node --check test/migrate-cli.test.js && node --check test/rate-limit-store.test.js",
     "check:build": "npm run build && node -e \"require('./dist/server.js')\"",
     "check": "npm run typecheck && npm run typecheck:js && npm run check:syntax && npm run lint && npm run check:build",
     "lint": "eslint .",

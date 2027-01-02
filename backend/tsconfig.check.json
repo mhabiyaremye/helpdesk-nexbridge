@@ -10,6 +10,7 @@
     "src/db.js",
     "src/mailer.ts",
     "src/auth.js",
+    "src/rate-limit-store.js",
     "src/accounts.js",
     "src/tickets.js",
     "src/invite.ts",

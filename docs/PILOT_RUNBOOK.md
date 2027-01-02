@@ -5,7 +5,7 @@ Developed by Habiyaremye Mustakim. Intended for a small, authorized internal IT 
 ## Local development
 
 1. Create a dedicated local PostgreSQL database (never use Fleet Master's database).
-2. Copy `backend/.env.example` to `backend/.env` and set `DATABASE_URL` and `APP_ORIGIN=http://localhost:5173`. For local development, the migration command may reuse `DATABASE_URL` when `MIGRATOR_DATABASE_URL` is unset. Keep the real `.env` untracked.
+2. Copy `backend/.env.example` to `backend/.env` and set `DATABASE_URL`, `APP_ORIGIN=http://localhost:5173` and `RATE_LIMIT_HMAC_SECRET`. Generate the latter with `openssl rand -hex 32`; keep it secret and untracked. Every application instance must use the same secret so rate-limit buckets remain consistent. For local development, the migration command may reuse `DATABASE_URL` when `MIGRATOR_DATABASE_URL` is unset.
 3. In backend, run `npm ci`, `npm run migrate` and `npm run dev`. The Express server uses port 3000.
 4. In frontend, run `npm ci` and `npm run dev`. Vite proxies `/api` to Express. Visit `http://localhost:5173`.
 
@@ -113,6 +113,10 @@ The backend build deliberately installs development dependencies because TypeScr
 
 The standalone local migration command remains `npm run migrate` (builds then runs the CLI). The production workflow uses `npm run migrate:run` after its explicit build step. Local development may reuse `DATABASE_URL` when `MIGRATOR_DATABASE_URL` is unset. Store real credentials only in the relevant protected environment/dashboard secret stores, and use TLS for database connections.
 
+Set `RATE_LIMIT_HMAC_SECRET` in the Render web service to a randomly generated secret of at least 32 bytes. Use the identical secret across every application instance. Rotate it only as a coordinated operation because rotation resets active rate-limit buckets. Never commit this secret or expose it in logs.
+
+The web service must receive only the least-privilege runtime database connection through `DATABASE_URL`; do not configure `MIGRATOR_DATABASE_URL` on Render. Keep `APP_DB_ROLE` set to the exact PostgreSQL role authenticated by `DATABASE_URL`. The runtime role must have only the intended application privileges, including access to the shared rate-limit counters, and must never receive migration or DDL privileges. The standalone migration workflow remains responsible for schema changes and grants. At startup, the web process verifies PostgreSQL `current_user` against `APP_DB_ROLE` before opening its HTTP listener. It does not apply migrations. If the configured role is missing or does not match the authenticated role, startup must fail.
+
 Express serves both the frontend build and API. Production sessions expire after eight hours. The production session cookie is named `__Host-hd_session` and uses `Secure`, `HttpOnly`, `SameSite=Lax` and `Path=/`, with no `Domain` attribute. Local HTTP development uses the unprefixed `hd_session` name so the `__Host-` browser requirements are not weakened. Use manual identity verification and private invitation/recovery links during the approved pilot. Do not imply email is delivered until authorized mail delivery has been configured and tested. Ensure database backups and agreed retention before uploading sensitive content.
 
 ## Verification
@@ -125,4 +129,4 @@ Express serves both the frontend build and API. Production sessions expire after
 
 ## Remaining production hardening
 
-Single-instance per-IP rate limits, direct SMTP reset delivery (not a durable outbox), small pilot ticket list, image signatures rather than commercial malware scanning, and bytea storage are deliberate initial tradeoffs. Before broader rollout, implement centralized rate limiting, stronger enrollment controls/MFA, durable email delivery, monitoring/backup restore validation, pagination, file scanning and retention policies.
+Direct SMTP reset delivery (not a durable outbox), small pilot ticket list, image signatures rather than commercial malware scanning, and bytea storage are deliberate initial tradeoffs. Rate limits now use atomic PostgreSQL counters shared by application instances; only HMAC digests are stored, expired counters are opportunistically cleaned, and requests fail closed if the counter store is unavailable. Before broader rollout, implement stronger enrollment controls/MFA, durable email delivery, monitoring/backup restore validation, pagination, file scanning and retention policies.
