@@ -52,7 +52,7 @@ test('runtime role verification accepts the exact authenticated PostgreSQL role'
 test('runtime role verification rejects a connection authenticated as another role', async () => {
   await assert.rejects(
     verifyRuntimeRole({
-      query: async () => ({ rows: [{ role: 'neondb_owner' }], rowCount: 1 }),
+      query: async () => ({ rows: [{ session_role: 'helpdesk_migrator', role: 'neondb_owner' }], rowCount: 1 }),
     }, 'helpdesk_app'),
     /Runtime database role mismatch/
   )
@@ -84,8 +84,8 @@ test('migration role verification accepts only the configured distinct PostgreSQ
   await verifyMigrationRole({
     query: async sql => {
       queried = true
-      assert.equal(sql, 'SELECT current_user AS role')
-      return { rows: [{ role: 'helpdesk_migrator' }], rowCount: 1 }
+      assert.equal(sql, 'SELECT session_user AS session_role, current_user AS role')
+      return { rows: [{ session_role: 'helpdesk_migrator', role: 'helpdesk_migrator' }], rowCount: 1 }
     },
   }, 'helpdesk_migrator', 'helpdesk_app')
   assert.equal(queried, true)
@@ -144,8 +144,8 @@ test('production migrations refuse to begin when the connected database does not
   process.env.EXPECTED_PRODUCTION_DATABASE_NAME = 'helpdesk_production'
   let transactionStarted = false
   const pool = {
-    query: async sql => sql === 'SELECT current_user AS role'
-      ? ({ rows: [{ role: 'helpdesk_migrator' }], rowCount: 1 })
+    query: async sql => sql === 'SELECT session_user AS session_role, current_user AS role'
+      ? ({ rows: [{ session_role: 'helpdesk_migrator', role: 'helpdesk_migrator' }], rowCount: 1 })
       : ({ rows: [{ database_name: 'helpdesk_staging' }], rowCount: 1 }),
     connect: async () => {
       transactionStarted = true
